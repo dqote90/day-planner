@@ -438,6 +438,18 @@ function matchWs(k) {
   if (!k) return null;
   return wsList().find(w => w.id.toLowerCase() === k || w.name.toLowerCase().replace(/\s+/g, '').startsWith(k) || w.name.toLowerCase().split(' ').some(p => p.length > 2 && p.startsWith(k)));
 }
+// Finds a workstream named in plain words ("for Ahmedabad Bedsheet House", "WBIZ", "bedsheet house", "ABH").
+function wsInText(s) {
+  const low = ' ' + String(s).toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ') + ' ';
+  let best = null;
+  wsList().forEach(w => {
+    const words = w.name.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+    const forms = [words.join(' ')];
+    if (words.length >= 3) { forms.push(words.slice(-2).join(' ')); forms.push(words.map(x => x[0]).join('')); }
+    forms.forEach(f => { if (f.length >= 3 && low.includes(' ' + f + ' ') && (!best || f.length > best.f.length)) best = {w, f}; });
+  });
+  return best;
+}
 function parseQuick(s) {
   const st = set();
   const t = {id: uid(), title: s, ws: st.defWs, kind: 'other', date: view === 'today' ? curDay : today(), time: '', dur: 30, repeat: '', remind: true, notes: '', log: {}, created: Date.now()};
@@ -451,14 +463,15 @@ function parseQuick(s) {
   else if ((m = x.match(/\s(weekdays|mon-fri)(?=\s)/i))) { t.repeat = 'weekdays'; cut(m[0]); }
   else if ((m = x.match(/\s(weekly|every\s?week)(?=\s)/i))) { t.repeat = 'weekly'; cut(m[0]); }
   else if ((m = x.match(/\s(monthly|every\s?month)(?=\s)/i))) { t.repeat = 'monthly'; cut(m[0]); }
-  if ((m = x.match(/\stomorrow(?=\s)/i))) { t.date = addD(today(), 1); cut(m[0]); }
-  else if ((m = x.match(/\s(today|tonight)(?=\s)/i))) { t.date = today(); cut(m[0]); }
-  else if ((m = x.match(/\s(anytime|someday)(?=\s)/i))) { t.date = ''; cut(m[0]); }
-  else if ((m = x.match(/\s(?:on\s|next\s)?(sun|mon|tue|wed|thu|fri|sat)[a-z]*(?=\s)/i))) {
+  if ((m = x.match(/\stomorrow(?=\s)/i))) { t.date = addD(today(), 1); t.dateSet = true; cut(m[0]); }
+  else if ((m = x.match(/\s(today|tonight)(?=\s)/i))) { t.date = today(); t.dateSet = true; cut(m[0]); }
+  else if ((m = x.match(/\s(anytime|someday)(?=\s)/i))) { t.date = ''; t.dateSet = true; cut(m[0]); }
+  else if ((m = x.match(/\s(?:on\s|next\s)?(sun|mon|tue|wed|thu|fri|sat)(?:day|nday|sday|nesday|rsday|rs|urday|s|\.)?(?=\s)/i))) {
     const want = ['sun','mon','tue','wed','thu','fri','sat'].indexOf(m[1].toLowerCase());
-    let d = addD(today(), 1); while (dow(d) !== want) d = addD(d, 1); t.date = d; cut(m[0]);
+    let d = addD(today(), 1); while (dow(d) !== want) d = addD(d, 1); t.date = d; t.dateSet = true; cut(m[0]);
   }
-  if ((m = x.match(/\s#(\S+)(?=\s)/))) { const w = matchWs(m[1]); if (w) { t.ws = w.id; cut(m[0]); } }
+  if ((m = x.match(/\s#(\S+)(?=\s)/))) { const w = matchWs(m[1]); if (w) { t.ws = w.id; t.wsSet = true; cut(m[0]); } }
+  if (!t.wsSet) { const hit = wsInText(x); if (hit) { t.ws = hit.w.id; t.wsSet = true; const re = new RegExp('\\s(?:for|in|under|to)\\s+(?:the\\s+)?' + hit.f.split(' ').join('\\s+') + '\\s*$', 'i'); x = x.replace(re, ' '); } }
   if (/\b(call|meet|meeting)\b/i.test(x)) t.kind = 'call';
   else if (/\bfollow[\s-]?up\b/i.test(x)) t.kind = 'follow';
   if (/\bnight\b/i.test(s) && !t.time) t.time = '21:00';
@@ -1653,7 +1666,7 @@ function engine(raw) {
     if (/\bhabit\b/i.test(body)) { const name = body.replace(/\b(a|an|new)?\s*(morning|evening|night)?\s*habit:?\s*(to|of)?\b/gi, ' ').replace(/\s+/g, ' ').trim(); return {actions: [{type: 'add_habit', name: name.charAt(0).toUpperCase() + name.slice(1), slot: /evening|night/i.test(body) ? 'evening' : 'morning'}]}; }
     if ((m = body.match(/^(.+?)\s+to\s+(?:my\s+|the\s+)?(morning|evening|night)\s+(?:routine|checklist)$/i))) return {actions: [{type: 'add_habit', name: m[1].charAt(0).toUpperCase() + m[1].slice(1), slot: /morning/i.test(m[2]) ? 'morning' : 'evening'}]};
     if (/^(an )?idea\b/i.test(body)) return {actions: [{type: 'add_note', kind: 'idea', text: body.replace(/^(an )?idea:?\s*/i, '')}]};
-    const t = parseQuick(body); if (!/\b(today|tonight|tomorrow|anytime|someday|mon|tue|wed|thu|fri|sat|sun)/i.test(body)) t.date = t.repeat ? today() : today();
+    const t = parseQuick(body); if (!t.dateSet) t.date = (t.time || t.repeat) ? today() : '';
     return {actions: [{type: 'add_task', title: t.title, date: t.date, time: t.time, dur: t.dur, ws: t.ws, repeat: t.repeat, kind: t.kind}]};
   }
   return null;
