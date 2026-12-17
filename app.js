@@ -440,15 +440,25 @@ function matchWs(k) {
 }
 // Finds a workstream named in plain words ("for Ahmedabad Bedsheet House", "WBIZ", "bedsheet house", "ABH").
 function wsInText(s) {
-  const low = ' ' + String(s).toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ') + ' ';
-  let best = null;
+  const toks = String(s).toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+  const low = ' ' + toks.join(' ') + ' ';
+  const hits = [];
+  const add = (w, f) => { const at = low.indexOf(' ' + f + ' '); if (f.length >= 3 && at >= 0) hits.push({w, f, pref: /\s(for|of)$/.test(low.slice(0, at))}); };
   wsList().forEach(w => {
     const words = w.name.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
-    const forms = [words.join(' ')];
-    if (words.length >= 3) { forms.push(words.slice(-2).join(' ')); forms.push(words.map(x => x[0]).join('')); }
-    forms.forEach(f => { if (f.length >= 3 && low.includes(' ' + f + ' ') && (!best || f.length > best.f.length)) best = {w, f}; });
+    add(w, words.join(' '));
+    if (words.length >= 3) { add(w, words.slice(-2).join(' ')); add(w, words.map(x => x[0]).join('')); }
+    // A short capitalised name like "MVN" also matches its full form, e.g. "Mahapragya Vidya Niketan".
+    if (/^[A-Z]{2,5}$/.test(w.name.trim())) {
+      const ini = w.name.trim().toLowerCase(), n = ini.length;
+      for (let k = 0; k + n <= toks.length; k++) {
+        const run = toks.slice(k, k + n);
+        if (run.every(x => x.length > 1 && /^[a-z]/.test(x)) && run.map(x => x[0]).join('') === ini) add(w, run.join(' '));
+      }
+    }
   });
-  return best;
+  hits.sort((a, b) => (b.pref - a.pref) || (b.f.length - a.f.length));
+  return hits[0] || null;
 }
 function parseQuick(s) {
   const st = set();
@@ -471,7 +481,7 @@ function parseQuick(s) {
     let d = addD(today(), 1); while (dow(d) !== want) d = addD(d, 1); t.date = d; t.dateSet = true; cut(m[0]);
   }
   if ((m = x.match(/\s#(\S+)(?=\s)/))) { const w = matchWs(m[1]); if (w) { t.ws = w.id; t.wsSet = true; cut(m[0]); } }
-  if (!t.wsSet) { const hit = wsInText(x); if (hit) { t.ws = hit.w.id; t.wsSet = true; const re = new RegExp('\\s(?:for|in|under|to)\\s+(?:the\\s+)?' + hit.f.split(' ').join('\\s+') + '\\s*$', 'i'); x = x.replace(re, ' '); } }
+  if (!t.wsSet) { const hit = wsInText(x); if (hit) { t.ws = hit.w.id; t.wsSet = true; const re = new RegExp('\\s(?:for|in|under|to|on)\\s+(?:the\\s+)?' + hit.f.split(' ').join('\\s+') + '\\s*$', 'i'); x = x.replace(re, ' '); } }
   if (/\b(call|meet|meeting)\b/i.test(x)) t.kind = 'call';
   else if (/\bfollow[\s-]?up\b/i.test(x)) t.kind = 'follow';
   if (/\bnight\b/i.test(s) && !t.time) t.time = '21:00';
@@ -1963,6 +1973,25 @@ function seedDemo() {
 
 /* ================= welcome + boot ================= */
 applyTheme();
+// Keeps every open tab on the newest published version.
+const APP_V = '12';
+let updBusy = false;
+async function checkUpdate() {
+  if (updBusy || !navigator.onLine) return; updBusy = true;
+  try {
+    const t = await (await fetch('./app.js?v=' + Date.now(), {cache: 'no-store'})).text();
+    const m = t.match(/const APP_V = '([^']+)'/);
+    if (m && m[1] !== APP_V) {
+      const ae = document.activeElement;
+      const busy = !$('#ov').hidden || ($('#focus') && !$('#focus').hidden) || ($('#plan') && !$('#plan').hidden) || ($('#chat') && !$('#chat').hidden) || (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
+      if (!busy || document.hidden) location.reload();
+    }
+  } catch (e) { /* offline or blocked: try again later */ }
+  updBusy = false;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+window.addEventListener('focus', checkUpdate);
+setInterval(checkUpdate, 10 * 60 * 1000);
 // Sample data saved by an older version is replaced with the current sample data.
 if (cfg && cfg.demo && LS.get('dp.demov', 0) !== DEMO_V) { S = {settings: {}, events: [], ai: {}}; TB.forEach(k => S[k] = {}); out = {}; focusB = null; LS.set('dp.focus', null); seedDemo(); }
 $('#w-connect').onclick = () => { $('#welcome').hidden = true; LS.set('dp.seen', 1); location.hash = 'settings'; };
