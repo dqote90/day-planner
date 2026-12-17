@@ -1901,7 +1901,9 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); inst =
 $('#s-install').onclick = async () => { if (!inst) return; inst.prompt(); await inst.userChoice; inst = null; $('#s-install').hidden = true; };
 
 /* ================= sample data ================= */
+const DEMO_V = 2;
 function seedDemo() {
+  LS.set('dp.demov', DEMO_V);
   const t = today(), y = addD(t, -1), n = Math.min(Math.max(nowMin(), 13 * 60), 19 * 60), at = off => hm(Math.max(6 * 60, Math.min(22 * 60, Math.round((n + off) / 15) * 15)));
   const now = Date.now(), old = now - 40 * 864e5;
   const mk = (title, ws, kind, date, time, dur, extra = {}) => { const id = uid(); S.tasks[id] = {id, title, ws, kind, date, time, dur, repeat: '', remind: true, notes: '', log: {}, created: now, updated: now, ...extra}; return id; };
@@ -1948,6 +1950,8 @@ function seedDemo() {
 
 /* ================= welcome + boot ================= */
 applyTheme();
+// Sample data saved by an older version is replaced with the current sample data.
+if (cfg && cfg.demo && LS.get('dp.demov', 0) !== DEMO_V) { S = {settings: {}, events: [], ai: {}}; TB.forEach(k => S[k] = {}); out = {}; focusB = null; LS.set('dp.focus', null); seedDemo(); }
 $('#w-connect').onclick = () => { $('#welcome').hidden = true; LS.set('dp.seen', 1); location.hash = 'settings'; };
 $('#w-demo').onclick = () => { $('#welcome').hidden = true; LS.set('dp.seen', 1); cfg = {demo: true}; LS.set('dp.cfg', cfg); seedDemo(); route(); setTimeout(maybeCheckin, 900); };
 
