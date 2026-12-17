@@ -1,5 +1,5 @@
 // Day planner service worker: keeps the app working offline and shows alerts.
-const CACHE = 'dp-v12';
+const CACHE = 'dp-v13';
 const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -21,9 +21,9 @@ self.addEventListener('fetch', e => {
   if (url.origin === location.origin) {
     // Network first so updates show up; cached copy when offline.
     e.respondWith(
-      fetch(e.request)
+      fetch(e.request, {cache: 'no-cache'})
         .then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res; })
-        .catch(() => caches.match(e.request).then(r => r || caches.match('./index.html')))
+        .catch(() => caches.match(e.request, {ignoreSearch: true}).then(r => r || caches.match('./index.html')))
     );
   } else if (/fonts\.(googleapis|gstatic)\.com$/.test(url.hostname)) {
     e.respondWith(

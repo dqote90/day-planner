@@ -1974,7 +1974,7 @@ function seedDemo() {
 /* ================= welcome + boot ================= */
 applyTheme();
 // Keeps every open tab on the newest published version.
-const APP_V = '12';
+const APP_V = '13';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;
@@ -1984,7 +1984,11 @@ async function checkUpdate() {
     if (m && m[1] !== APP_V) {
       const ae = document.activeElement;
       const busy = !$('#ov').hidden || ($('#focus') && !$('#focus').hidden) || ($('#plan') && !$('#plan').hidden) || ($('#chat') && !$('#chat').hidden) || (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
-      if (!busy || document.hidden) location.reload();
+      if (!busy || document.hidden) {
+        // Refresh the browser's saved copy of the page first, so the reload gets the new version.
+        await Promise.all(['./', './index.html'].map(u => fetch(u, {cache: 'reload'}).catch(() => null)));
+        location.reload();
+      }
     }
   } catch (e) { /* offline or blocked: try again later */ }
   updBusy = false;
