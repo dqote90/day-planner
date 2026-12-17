@@ -1662,7 +1662,7 @@ function engine(raw) {
     return go(T[0].t);
   }
   if ((m = raw.trim().match(/^(?:add|create|new|remind me to|remind me|schedule|plan|book|todo|to do|set up)\s+(.+)$/i))) {
-    const body = m[1];
+    const body = m[1].replace(/^(?:a\s+|an\s+|new\s+|the\s+)?(?:task|todo|to-do|to do)\s*:?\s+/i, '') || m[1];
     if (/\bhabit\b/i.test(body)) { const name = body.replace(/\b(a|an|new)?\s*(morning|evening|night)?\s*habit:?\s*(to|of)?\b/gi, ' ').replace(/\s+/g, ' ').trim(); return {actions: [{type: 'add_habit', name: name.charAt(0).toUpperCase() + name.slice(1), slot: /evening|night/i.test(body) ? 'evening' : 'morning'}]}; }
     if ((m = body.match(/^(.+?)\s+to\s+(?:my\s+|the\s+)?(morning|evening|night)\s+(?:routine|checklist)$/i))) return {actions: [{type: 'add_habit', name: m[1].charAt(0).toUpperCase() + m[1].slice(1), slot: /morning/i.test(m[2]) ? 'morning' : 'evening'}]};
     if (/^(an )?idea\b/i.test(body)) return {actions: [{type: 'add_note', kind: 'idea', text: body.replace(/^(an )?idea:?\s*/i, '')}]};
