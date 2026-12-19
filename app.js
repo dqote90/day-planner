@@ -468,7 +468,7 @@ function parseQuick(s) {
   let m = x.match(/\s(?:at\s)?(\d{1,2})(?::(\d{2}))?\s?(am|pm)(?=\s)/i) || x.match(/\s(?:at\s)?(\d{1,2}):(\d{2})(?=\s)/);
   if (m) { let h = +m[1]; const mm = +(m[2] || 0); if (m[3]) { const p = m[3].toLowerCase(); if (p === 'pm' && h < 12) h += 12; if (p === 'am' && h === 12) h = 0; } if (h < 24 && mm < 60) { t.time = pad(h) + ':' + pad(mm); cut(m[0]); } }
   m = x.match(/\s(?:for\s)?(\d+(?:\.\d+)?)\s?(hours?|hrs?|h|minutes?|mins?|m)(?=\s)/i);
-  if (m) { const n = parseFloat(m[1]); t.dur = Math.max(5, Math.round(/^h/i.test(m[2]) ? n * 60 : n)); cut(m[0]); }
+  if (m) { const n = parseFloat(m[1]); t.dur = Math.max(5, Math.round(/^h/i.test(m[2]) ? n * 60 : n)); t.durSet = true; cut(m[0]); }
   if ((m = x.match(/\s(every\s?day|daily|every night|every morning)(?=\s)/i))) { t.repeat = 'daily'; cut(m[0]); }
   else if ((m = x.match(/\s(weekdays|mon-fri)(?=\s)/i))) { t.repeat = 'weekdays'; cut(m[0]); }
   else if ((m = x.match(/\s(weekly|every\s?week)(?=\s)/i))) { t.repeat = 'weekly'; cut(m[0]); }
@@ -632,7 +632,7 @@ function renderFocus() {
   const w = wsOf(b.ws), left = focusLeft(), total = (mins(b.end) - mins(b.start)) * 60000, ended = left <= 0;
   const T = blockTasks(b, d).slice(0, 12), C = 2 * Math.PI * 80;
   $('#focus').style.setProperty('--c', w.c);
-  $('#focus').innerHTML = `<div class="fx"><div class="fxh"><span class="lbl live">Focus · ${fmtT(b.start)} to ${fmtT(b.end)}</span>${level() === 'strict' ? '' : '<button class="btn ghost sm" data-fmin>Minimize</button>'}</div>
+  $('#focus').innerHTML = `<div class="fx"><div class="fxh"><span class="lbl live">Focus · ${fmtT(b.start)} to ${fmtT(b.end)}</span><div class="row" style="margin:0;gap:6px"><button class="btn ghost sm" data-fplan>Plan the day</button><button class="btn ghost sm" data-fmin>Minimize</button></div></div>
     <h2>${esc(b.name)}</h2>
     ${ended ? `<div class="card"><h2 style="font-size:22px;margin-bottom:8px">Block done. Did you keep it?</h2><div class="row">${ansBtns(b, d, false)}</div></div>` : `
     <div class="fxring"><svg class="ring" viewBox="0 0 220 220" aria-hidden="true"><circle class="tick" cx="110" cy="110" r="106"/><circle class="trk" cx="110" cy="110" r="80"/><circle id="fxr" class="main" cx="110" cy="110" r="80" style="stroke-dasharray:${C};stroke-dashoffset:${C * (1 - left / total)}"/></svg><div class="orbt"><b class="n" id="fxleft">${clock(left)}</b><span>left of ${fmtH(total / 60000)}</span></div></div>
@@ -655,9 +655,10 @@ const workBlocks = d => dayBlocks(d).filter(b => chk(b) && !isPlanBlock(b) && !i
 function inBlockTasks(b, d) { const s = mins(b.start), e = mins(b.end); return dayTasks(d).filter(t => t.time && mins(t.time) >= s && mins(t.time) < e); }
 function renderPlan() {
   if (!plan) return;
-  const d = plan.d, steps = ['Close the day', 'Fill your blocks', 'Check and finish'];
-  const head = `<div class="fxh"><span class="lbl">${d === today() ? 'Plan today' : 'Plan ' + relDay(d).toLowerCase()} · ${fmtDay(d)}</span><button class="ic" data-plx aria-label="Close the planner">${I.x}</button></div>
-    <h2>${['What\'s left from before?', 'What goes in each block?', 'Does this day look right?'][plan.step]}</h2>
+  const d = plan.d, t0 = today(), steps = ['Close the day', 'Fill your day', 'Check and finish'];
+  const head = `<div class="fxh"><span class="lbl">${d === t0 ? 'Plan today' : 'Plan ' + relDay(d).toLowerCase()} · ${fmtDay(d)}</span><button class="ic" data-plx aria-label="Close the planner">${I.x}</button></div>
+    <div class="seg3 plday" role="group" aria-label="Day to plan"><button type="button" class="${d === t0 ? 'on' : ''}" data-plday="${t0}">Today</button><button type="button" class="${d === addD(t0, 1) ? 'on' : ''}" data-plday="${addD(t0, 1)}">Tomorrow</button><button type="button" class="${d === addD(t0, 2) ? 'on' : ''}" data-plday="${addD(t0, 2)}">${DN[dow(addD(t0, 2))]}</button></div>
+    <h2>${['What\'s left from before?', 'What will you do ' + (d === t0 ? 'today' : relDay(d).toLowerCase()) + '?', 'Does this day look right?'][plan.step]}</h2>
     <div class="pst">${steps.map((x, i) => `<button type="button" class="${i === plan.step ? 'on' : i < plan.step ? 'done' : ''}" data-pls="${i}"><b>${i < plan.step ? I.check : i + 1}</b>${x}</button>`).join('')}</div>`;
   $('#plan').innerHTML = `<div class="fx">${head}${[planStep1, planStep2, planStep3][plan.step](d)}</div>`;
 }
@@ -674,24 +675,39 @@ function planStep1(d) {
     <div class="card"><div class="ch"><div><h2>Unfinished tasks</h2><p class="meta">${L.length ? `Decide where each one goes. ${undecided ? undecided + ' still to decide.' : 'All decided.'}` : 'Nothing left over. Clean slate.'}</p></div>${undecided > 1 ? `<button class="btn sm" data-plall>Move all to ${relDay(d)}</button>` : ''}</div>
       ${L.length ? `<ul class="tlist" style="max-height:none">${L.map(x => { const st = state(x), w = wsOf(x.ws); return `<li class="ti${st === 'drop' ? ' done' : ''}" style="--c:${esc(w.c)}"><i class="dot"></i><div class="tt" data-edit="${esc(x.id)}"><b>${esc(x.title)}</b><small>${esc(w.name)} · from ${relDay(plan.orig && plan.orig[x.id] || x.date || '')}</small></div><div class="seg3"><button type="button" class="${st === 'move' ? 'on' : ''}" data-plmv="${esc(x.id)}" data-to="${d}">${relDay(d)}</button><button type="button" class="${st === 'any' ? 'on' : ''}" data-plmv="${esc(x.id)}" data-to="">Anytime</button><button type="button" class="${st === 'drop' ? 'on' : ''}" data-pldrop="${esc(x.id)}">Drop</button></div></li>`; }).join('')}</ul>` : ''}
     </div>
-    <div class="pnav"><span></span><button class="btn" data-pls="1">Next: fill your blocks ${I.arrow}</button></div>`;
+    <div class="pnav"><span></span><button class="btn" data-pls="1">Next: fill your day ${I.arrow}</button></div>`;
+}
+// Open tasks you could do on day d: Anytime, overdue, or on d without a time.
+const planList = d => live().filter(x => !x.repeat && !(x.date === d && x.time) && (
+  (!x.date && !isDone(x, today())) || x.date === d || (x.date < d && !isDone(x, x.date))));
+// Puts a task on day d: its workstream's block if there is room, otherwise the first free time.
+function placeTask(x, d) {
+  const dur = +x.dur || 30, sl = findSlot({date: d, dur, ws: x.ws, exclude: x.id});
+  if (sl && sl.date === d) {
+    const b = dayBlocks(d).find(b => b.ws && b.ws === x.ws && mins(sl.time) >= mins(b.start) && mins(sl.time) < mins(b.end));
+    put('tasks', {...x, date: d, time: sl.time});
+    toast(`${x.title}: ${relDay(d)} ${fmtT(sl.time)}${b ? ' in ' + b.name : ''}`);
+  } else {
+    put('tasks', {...x, date: d, time: ''});
+    toast(`${x.title} is on ${relDay(d).toLowerCase()}'s list. No free time left, so it has no time yet.`);
+  }
 }
 function planStep2(d) {
-  const B = workBlocks(d);
-  const cards = B.map(b => {
-    const s = mins(b.start), e = mins(b.end), cap = e - s, T = inBlockTasks(b, d), used = T.reduce((a, x) => a + Math.min(+x.dur || 30, e - mins(x.time)), 0), w = wsOf(b.ws);
-    const sug = live().filter(x => !x.repeat && (!b.ws || x.ws === b.ws) && !T.includes(x) && (
-      (!x.date && !isDone(x, today())) || (x.date === d && !x.time) || (x.date < d && x.date && !isDone(x, x.date)))).slice(0, 6);
-    return `<div class="card pb" style="--c:${esc(w.c)}"><div class="ch" style="margin-bottom:8px"><div><h3><i class="dot"></i>${esc(b.name)}</h3><span class="meta">${fmtT(b.start)} to ${fmtT(b.end)} · ${fmtH(used)} of ${fmtH(cap)} planned</span></div>${used > cap ? '<span class="lv" style="color:#ff9db0">Over</span>' : ''}</div>
-      <i class="mb"><i style="width:${Math.min(100, used / cap * 100)}%"></i></i>
-      ${items(b).length ? `<p class="meta">Checklist: ${items(b).map(esc).join(', ')}</p>` : ''}
-      ${T.length ? `<ul class="tlist" style="max-height:none">${T.map(x => `<li class="ti" style="--c:${esc(wsOf(x.ws).c)}"><div class="tt" data-edit="${esc(x.id)}" data-on="${d}"><b>${esc(x.title)}</b><small>${fmtT(x.time)} · ${fmtH(x.dur || 30)}</small></div><button class="ic" data-plout="${esc(x.id)}" aria-label="Take ${esc(x.title)} out of this block">${I.x}</button></li>`).join('')}</ul>` : `<p class="meta">Nothing here yet.</p>`}
-      ${sug.length ? `<div class="f" style="margin-top:12px">From your list<div class="pre" style="margin-top:0">${sug.map(x => `<button type="button" data-plin="${esc(x.id)}" data-b="${esc(b.id)}">+ ${esc(x.title)} · ${fmtH(x.dur || 30)}</button>`).join('')}</div></div>` : ''}
-      <form class="iform" data-pladd="${esc(b.id)}" style="margin-top:12px" autocomplete="off"><input type="text" placeholder="New ${b.ws ? esc(w.name) + ' ' : ''}task for this block" aria-label="New task for ${esc(b.name)}"><select aria-label="Length" style="flex:0 0 100px;width:auto">${[15, 30, 45, 60, 90, 120].map(m => `<option value="${m}"${m === 30 ? ' selected' : ''}>${fmtH(m)}</option>`).join('')}</select><button class="btn v sm">Add</button></form></div>`;
-  }).join('');
-  const cl = dayBlocks(d).filter(b => items(b).length);
-  return `${B.length ? `<p class="meta" style="margin:0">Each block shows how full it is. Tap a task from your list to slot it in, or type a new one. It goes into the first free time inside the block.${cl.length ? ' Checklist blocks (' + cl.map(b => esc(b.name)).join(', ') + ') run on their own.' : ''}</p>${cards}`
-    : `<div class="card"><p class="meta" style="margin:0">No routine blocks on ${DNL[dow(d)]}. Add tasks with times in the next step, or set up blocks in Routine.</p></div>`}
+  const L = planList(d), T = dayTasks(d).filter(x => x.time && !x.repeat), B = workBlocks(d);
+  const groups = wsList().map(w => ({w, xs: L.filter(x => x.ws === w.id)})).filter(g => g.xs.length);
+  const other = L.filter(x => !wsList().some(w => w.id === x.ws));
+  if (other.length) groups.push({w: {id: '', name: 'Other', c: 'var(--dim)'}, xs: other});
+  const tag = x => x.date && x.date < d ? ' · from ' + relDay(x.date).toLowerCase() : x.date === d ? ' · no time' : '';
+  const inB = x => B.find(b => mins(x.time) >= mins(b.start) && mins(x.time) < mins(b.end));
+  const planMin = T.reduce((a, x) => a + (+x.dur || 30), 0);
+  return `<div class="card"><div class="ch"><div><h2>Add from your list</h2><p class="meta">Tap a task to put it on ${relDay(d).toLowerCase()}. It goes into its workstream's routine block if there's room, otherwise into the first free time.</p></div></div>
+      ${groups.length ? groups.map(g => `<div class="f" style="margin-top:10px;--c:${esc(g.w.c)}"><span><i class="dot" style="background:${esc(g.w.c)}"></i> ${esc(g.w.name)}</span><div class="pre" style="margin-top:4px">${g.xs.map(x => `<button type="button" data-plput="${esc(x.id)}" style="--c:${esc(g.w.c)}">+ ${esc(x.title)} · ${fmtH(x.dur || 30)}${tag(x)}</button>`).join('')}</div></div>`).join('') : '<p class="meta">Your list is empty. Add a new task below.</p>'}
+      <form class="iform" data-plnew="1" style="margin-top:14px;flex-wrap:wrap" autocomplete="off"><input type="text" placeholder="New task, e.g. Call the printer 3pm" aria-label="New task" style="flex:1 1 220px"><select aria-label="Workstream" style="flex:0 1 180px;width:auto">${wsList().map(w => `<option value="${esc(w.id)}"${w.id === set().defWs ? ' selected' : ''}>${esc(w.name)}</option>`).join('')}</select><select aria-label="Length" style="flex:0 0 96px;width:auto">${[15, 30, 45, 60, 90, 120, 180].map(m => `<option value="${m}"${m === 30 ? ' selected' : ''}>${fmtH(m)}</option>`).join('')}</select><button class="btn v sm">Add</button></form>
+    </div>
+    <div class="card"><div class="ch"><div><h2>${relDay(d)} so far</h2><span class="meta">${T.length} task${T.length === 1 ? '' : 's'} with a time · ${fmtH(planMin)}</span></div></div>
+      ${T.length ? `<ul class="tlist" style="max-height:none">${T.map(x => { const b = inB(x); return `<li class="ti" style="--c:${esc(wsOf(x.ws).c)}"><i class="dot"></i><div class="tt" data-edit="${esc(x.id)}" data-on="${d}"><b>${esc(x.title)}</b><small>${fmtT(x.time)} · ${fmtH(x.dur || 30)} · ${esc(wsOf(x.ws).name)}${b ? ' · in ' + (b.name === wsOf(x.ws).name ? 'its block' : esc(b.name)) : ''}</small></div><button class="ic" data-plout="${esc(x.id)}" aria-label="Take ${esc(x.title)} off the timeline">${I.x}</button></li>`; }).join('')}</ul>` : '<p class="meta">Nothing yet. Tap tasks above.</p>'}
+      ${B.length ? `<p class="meta" style="margin-top:12px">Routine blocks: ${B.map(b => { const s0 = mins(b.start), e0 = mins(b.end), used = T.filter(x => inB(x) === b).reduce((a, x) => a + Math.min(+x.dur || 30, e0 - mins(x.time)), 0); return `${esc(b.name)} ${fmtT(b.start)} to ${fmtT(b.end)} (${fmtH(used)} of ${fmtH(e0 - s0)} filled)`; }).join(' · ')}</p>` : ''}
+    </div>
     <div class="pnav"><button class="btn ghost" data-pls="0">${I.left} Back</button><button class="btn" data-pls="2">Next: check and finish ${I.arrow}</button></div>`;
 }
 function planStep3(d) {
@@ -721,6 +737,8 @@ function planAction(D, el) {
   if (D.plmv) { const x = S.tasks[D.plmv]; plan.orig = plan.orig || {}; if (!(x.id in plan.orig)) plan.orig[x.id] = x.date; put('tasks', {...x, date: D.to, time: '', del: false}); return true; }
   if (D.pldrop) { const x = S.tasks[D.pldrop]; plan.orig = plan.orig || {}; if (!(x.id in plan.orig)) plan.orig[x.id] = x.date; put('tasks', {...x, del: !x.del}); return true; }
   if (D.plall !== undefined) { plan.orig = plan.orig || {}; plan.left.forEach(id => { const x = S.tasks[id]; if (x && !x.del && x.date && x.date < d) { if (!(id in plan.orig)) plan.orig[id] = x.date; put('tasks', {...x, date: d, time: ''}, true); } }); render(); return true; }
+  if (D.plday) { const st = plan.step; openPlan(D.plday); plan.step = st; renderPlan(); return true; }
+  if (D.plput) { const x = S.tasks[D.plput]; if (x) placeTask(x, d); return true; }
   if (D.plin) {
     const x = S.tasks[D.plin], b = S.blocks[D.b]; if (!x || !b) return true;
     const sl = findSlot({date: d, dur: +x.dur || 30, inBlock: b, exclude: x.id});
@@ -1226,7 +1244,7 @@ function render() {
   renderTop();
   ({today: renderToday, week: renderWeek, routine: renderRoutine, money: renderMoney, inbox: renderInbox, reports: renderReports, settings: renderSettings}[view] || renderToday)();
   if (focusB) renderFocus();
-  if (plan && !$('#plan').contains(document.activeElement)) renderPlan();
+  { const ae = document.activeElement; if (plan && !($('#plan').contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) renderPlan(); }
   const pb = $('#planbtn'); if (pb) { const tg = planTarget(), done = tg !== today() && isPlanned(tg); pb.dataset.plan = tg; pb.innerHTML = (done ? I.check : I.week) + (tg === today() ? 'Plan today' : done ? 'Tomorrow planned' : 'Plan tomorrow'); pb.className = 'btn ' + (done ? 'ghost' : 'v'); }
 }
 function route() {
@@ -1239,7 +1257,7 @@ function route() {
 window.addEventListener('hashchange', route);
 
 /* ================= clicks ================= */
-const SEL = '[data-nav],[data-ck],[data-play],[data-stop],[data-edit],[data-new],[data-del],[data-close],[data-mv],[data-mvall],[data-seg],[data-item],[data-cldel],[data-answerall],[data-glang],[data-cmode],[data-theme],[data-plan],[data-plx],[data-pls],[data-plmv],[data-pldrop],[data-plall],[data-plin],[data-plout],[data-plauto],[data-pldone],[data-n2t],[data-ndel],[data-ndone],[data-nfu],[data-wk],[data-wsdel],[data-ans],[data-focus],[data-onit],[data-snooze],[data-later],[data-pausemod],[data-resume],[data-rseed],[data-level],[data-bdel],[data-bday],[data-fmin],[data-fend],[data-mm],[data-mcat],[data-macct],[data-xedit],[data-recdel],[data-cdel],[data-adel],[data-chb]';
+const SEL = '[data-nav],[data-ck],[data-play],[data-stop],[data-edit],[data-new],[data-del],[data-close],[data-mv],[data-mvall],[data-seg],[data-item],[data-cldel],[data-answerall],[data-glang],[data-cmode],[data-theme],[data-plan],[data-plx],[data-pls],[data-plmv],[data-pldrop],[data-plall],[data-plin],[data-plput],[data-plday],[data-plout],[data-plauto],[data-pldone],[data-n2t],[data-ndel],[data-ndone],[data-nfu],[data-wk],[data-wsdel],[data-ans],[data-focus],[data-onit],[data-snooze],[data-later],[data-pausemod],[data-resume],[data-rseed],[data-level],[data-bdel],[data-bday],[data-fmin],[data-fplan],[data-fend],[data-mm],[data-mcat],[data-macct],[data-xedit],[data-recdel],[data-cdel],[data-adel],[data-chb]';
 document.addEventListener('click', e => {
   const el = e.target.closest(SEL); if (!el) return;
   const D = el.dataset;
@@ -1284,6 +1302,7 @@ document.addEventListener('click', e => {
   if (D.bdel) { const b = S.blocks[D.bdel]; put('blocks', {...b, del: true}); toast('Block removed', () => put('blocks', {...S.blocks[b.id], del: false})); return; }
   if (D.bday !== undefined) { const row = el.closest('[data-bid]'), b = S.blocks[row.dataset.bid]; let ds = bDays(b); const i = +D.bday; ds = ds.includes(i) ? ds.filter(x => x !== i) : ds.concat(i).sort(); put('blocks', {...b, days: ds.join(',')}, true); el.classList.toggle('on'); return; }
   if (D.fmin !== undefined) { closeFocus(); render(); toast('Focus minimized. The block keeps running.'); return; }
+  if (D.fplan !== undefined) { closeFocus(); render(); openPlan(); return; }
   if (D.fend !== undefined) { const b = S.blocks[focusB.id], d = focusB.d; if (level() === 'gentle') { logBlock(b.id, d, 'partly', 'Ended early'); closeFocus(); afterAnswer('partly'); } else reasonPick(b, d, 'partly', () => closeFocus()); return; }
   if (D.mm) { const v = +D.mm; mOff = v === 0 ? 0 : Math.min(0, mOff + v); renderMoney(); return; }
   if (D.mcat) { msel.cat = D.mcat; $$('#m-cats button').forEach(b => b.classList.toggle('on', b === el)); return; }
@@ -1329,6 +1348,14 @@ $('#wkg').addEventListener('drop', e => { const c = e.target.closest('[data-drop
 /* ================= forms ================= */
 document.addEventListener('submit', e => {
   const f = e.target;
+  if (f.dataset.plnew && plan) {
+    e.preventDefault(); const inp = f.querySelector('input'), [wsSel, durSel] = f.querySelectorAll('select'), v = inp.value.trim(); if (!v) return;
+    const q = parseQuick(v), id = uid();
+    const x = {id, title: q.title || v, ws: q.wsSet ? q.ws : wsSel.value, kind: q.kind || 'deep', date: plan.d, time: '', dur: q.durSet ? q.dur : +durSel.value || 30, repeat: '', remind: true, notes: '', log: {}, created: Date.now()};
+    if (q.time) { put('tasks', {...x, time: q.time}); toast(`${x.title}: ${relDay(plan.d)} ${fmtT(q.time)}`); } else { S.tasks[id] = x; placeTask(x, plan.d); }
+    inp.value = ''; inp.blur(); renderPlan(); setTimeout(() => { const n = $('#plan form[data-plnew] input'); n && n.focus(); }, 50);
+    return;
+  }
   if (f.dataset.pladd && plan) {
     e.preventDefault(); const b = S.blocks[f.dataset.pladd], inp = f.querySelector('input'), title = inp.value.trim(), dur = +f.querySelector('select').value || 30; if (!title || !b) return;
     const sl = findSlot({date: plan.d, dur, inBlock: b});
@@ -1974,7 +2001,7 @@ function seedDemo() {
 /* ================= welcome + boot ================= */
 applyTheme();
 // Keeps every open tab on the newest published version.
-const APP_V = '13';
+const APP_V = '14';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;
