@@ -467,6 +467,7 @@ function wsInText(s) {
   return hits[0] || null;
 }
 function parseQuick(s) {
+  s = understand(s);
   const st = set();
   const t = {id: uid(), title: s, ws: st.defWs, kind: 'other', date: view === 'today' ? curDay : today(), time: '', dur: 30, repeat: '', remind: true, notes: '', log: {}, created: Date.now()};
   let x = ' ' + s + ' ';
@@ -494,6 +495,14 @@ function parseQuick(s) {
   t.title = x.trim().replace(/\s+/g, ' ') || s.trim();
   t.title = t.title.charAt(0).toUpperCase() + t.title.slice(1);
   if (t.repeat && !t.date) t.date = today();
+  { const pod = t.title.match(/\b(morning|afternoon|evening|tonight)\b/i);
+    if (pod) {
+      if (!t.time) { const w = {morning: [9, 12], afternoon: [14, 17], evening: [18, 21], tonight: [20, 23]}[pod[1].toLowerCase()]; const sl = findSlot({date: t.date || today(), dur: t.dur, ws: t.ws, after: w[0] * 60, before: w[1] * 60, plain: true}); if (sl && sl.date === (t.date || today())) t.time = sl.time; else t.time = hm(w[0] * 60); }
+      if (/\b(tomorrow|today|tonight)\b/i.test(t.title) === false && !/^(morning|evening|afternoon) (routine|walk|run|review|meeting|call|prayer|yoga)/i.test(t.title.trim())) { t.title = t.title.replace(pod[0], ' ').replace(/\s+/g, ' ').trim(); t.title = t.title.charAt(0).toUpperCase() + t.title.slice(1); }
+    }
+  }
+  t.title = t.title.replace(/^(.+?)\s+(jana|jaana|jaana hai|jana hai)$/i, (_, x) => 'Go to ' + x.toLowerCase());
+  if (!t.durSet) { const L = learnedDur(t.ws, t.title); if (L) { t.dur = L; t.durLearned = true; } }
   return t;
 }
 $('#qa').addEventListener('submit', e => {
@@ -1087,9 +1096,171 @@ function renderToday() {
   $('#dlist').hidden = tm !== 'list'; $('#tlw').hidden = tm !== 'timeline';
   $('#tlh').textContent = d === today() ? 'Your day' : fmtDay(d);
   if (tm === 'list') renderDayList(d); else renderTL();
-  renderList(); renderWs(T);
+  renderList(); renderWs(T); renderSmart();
 }
 function renderNow() { const el = $('#nowc'); if (!el) return; }
+
+/* ================= on-device brain: understanding, learning, suggestions ================= */
+// Understanding: Hindi and Gujarati time words, "3 baje", and small typos. Runs before every command and quick add.
+const VOCAB = ['tomorrow', 'yesterday', 'today', 'tonight', 'reschedule', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'morning', 'afternoon', 'evening', 'minutes', 'overdue', 'routine', 'remind', 'delete', 'everything', 'unfinished', 'schedule', 'summary', 'insights', 'suggestions'];
+function lev(a, b) {
+  const d = [...Array(a.length + 1)].map((_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+function understand(raw) {
+  let s = ' ' + String(raw) + ' ';
+  const low = s.toLowerCase();
+  const am = /\b(subah|subha|savare|savar|morning)\b/.test(low), pm = /\b(shaam|saanje|sanje|raat|raate|evening|night|tonight|dopahar|dopaher|bapore|afternoon)\b/.test(low);
+  s = s.replace(/\b(\d{1,2})(?:[:.](\d{2}))?\s*(baje|bje|vage|vagye|vaage)\b/gi, (_, h, mm) => { h = +h; const ap = am ? 'am' : pm ? 'pm' : h >= 8 && h <= 11 ? 'am' : 'pm'; return `${h}${mm ? ':' + mm : ''}${ap}`; });
+  const two = DNL[dow(addD(today(), 2))].toLowerCase();
+  [[/\b(parso|parson|parsoon|parmdivase)\b/gi, two], [/\b(kal|kaal|kale|kaale)\b/gi, 'tomorrow'], [/\b(aaj|aaje|aje)\b/gi, 'today'],
+   [/\b(subah|subha|savare|savar)\b/gi, 'morning'], [/\b(dopahar|dopaher|bapore|bapor)\b/gi, 'afternoon'], [/\b(shaam|saanje|sanje)\b/gi, 'evening'], [/\b(raat|raate|raatre)\b/gi, 'tonight'],
+   [/\b(ghante|ghanta|ghanto|kalak)\b/gi, 'hours'], [/\b(minat|mint)\b/gi, 'minutes'],
+   [/\b(yaad dila(?:na|o|do|dena)?|yaad karana|remind kar(?:na|o|do|dena))\b/gi, 'remind me'],
+   [/\s+(karna hai|karna he|karna h|karna|karo|kar do|kar dena|karvanu che|karvanu|hai|che|chhe)\s*$/gi, ' ']
+  ].forEach(([re, to]) => { s = s.replace(re, to); });
+  s = s.replace(/[A-Za-z]{5,}/g, w => {
+    const l = w.toLowerCase(); if (VOCAB.includes(l)) return w;
+    let best = '', bd = 9;
+    for (const v of VOCAB) { if (Math.abs(v.length - l.length) > 2) continue; const d = lev(l, v); if (d < bd) { bd = d; best = v; } }
+    return best && bd <= (l.length >= 8 ? 2 : 1) ? best : w;
+  });
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+// Learning: how long work really takes, from tasks you finished with the timer running.
+const STOPW = new Set('the a an to for of and with on in at my new about from'.split(' '));
+const sigW = title => norm(title).split(' ').filter(w => w.length > 2 && !STOPW.has(w) && !/^\d/.test(w));
+const median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
+const round5 = n => Math.min(240, Math.max(10, Math.round(n / 5) * 5));
+function durSamples() {
+  const out = [];
+  live().forEach(t => Object.entries(t.log || {}).forEach(([d, L]) => { if (d[0] !== '_' && L && L.d && +L.a >= 5) out.push({ws: t.ws, a: +L.a, p: +t.dur || 30, w: sigW(t.title), d}); }));
+  return out;
+}
+function learnedDur(ws, title) {
+  const all = durSamples(), w = sigW(title || '');
+  const sim = all.filter(x => x.w.some(y => w.includes(y)));
+  if (sim.length >= 2) return round5(median(sim.map(x => x.a)));
+  const byWs = all.filter(x => x.ws === ws);
+  return byWs.length >= 3 ? round5(median(byWs.map(x => x.a))) : 0;
+}
+const trackedIn = (from, to) => { const m = {}; live().forEach(t => Object.entries(t.log || {}).forEach(([d, L]) => { if (d[0] !== '_' && d >= from && d <= to && L && +L.a) m[t.ws] = (m[t.ws] || 0) + +L.a; })); return m; };
+const doneIn = (from, to) => { const m = {}; live().forEach(t => Object.entries(t.log || {}).forEach(([d, L]) => { if (d[0] !== '_' && d >= from && d <= to && L && L.d) m[t.ws] = (m[t.ws] || 0) + 1; })); return m; };
+function recentStates(b, upto, n) {
+  const out = []; let x = addD(upto, -1);
+  for (let i = 0; i < 70 && out.length < n; i++, x = addD(x, -1)) {
+    if (x < bornDay(b)) break; if (!bDays(b).includes(dow(x)) || paused(x)) continue;
+    const s = bState(b, x); if (['kept', 'partly', 'skipped', 'pending'].includes(s)) out.push({d: x, s});
+  }
+  return out;
+}
+
+// Suggestions: what the planner notices, each with one-tap fixes.
+function runCmd(cmd) { const r = engine(cmd); if (r && r.actions && r.actions.length) exec(r.actions); else if (r && r.reply) toast(r.reply.split('\n')[0]); }
+function insights() {
+  const t0 = today(), n = nowMin(), st = set(), I2 = [], wsN = id => wsOf(id).name;
+  const openT = live().filter(t => !t.repeat && !isDone(t, t.date || t0));
+  // 1. too much left for today
+  const endM = (+st.end || 23) * 60, avail = Math.max(0, endM - Math.max(n, (+st.start || 6) * 60));
+  const leftToday = dayTasks(t0).filter(t => !isDone(t, t0) && (!t.time || mins(t.time) + (+t.dur || 30) > n)).reduce((a, t) => a + (+t.dur || 30), 0);
+  if (leftToday >= 60 && leftToday > avail) I2.push({id: 'over:' + t0, pri: 90, tone: 'warn', text: `You have ${fmtH(leftToday)} of tasks left today and about ${fmtH(avail)} before ${fmtT(hm(endM))}.`, acts: [{l: 'Move unfinished to tomorrow', f: () => runCmd('push everything unfinished to tomorrow')}, {l: 'Plan today', f: () => openPlan(t0)}]});
+  // 2. overdue pile
+  const O = overdue();
+  if (O.length >= 3) I2.push({id: 'od:' + t0, pri: 80, tone: 'warn', text: `${O.length} tasks are overdue, the oldest from ${relDay(O[0].date).toLowerCase()}.`, acts: [{l: 'Fit them into today', f: () => openPlan(t0)}]});
+  // 3. tomorrow not planned yet in the evening
+  if (n >= 19 * 60 && blocks().length && !isPlanned(addD(t0, 1))) I2.push({id: 'plan:' + t0, pri: 75, tone: 'info', text: 'Tomorrow isn\'t planned yet. Five minutes now makes the morning easy.', acts: [{l: 'Plan tomorrow', f: () => openPlan(addD(t0, 1))}]});
+  // 4. a task that keeps waiting
+  const waiting = openT.filter(t => (!t.date || t.date < t0) && t.created && (Date.now() - t.created) / 864e5 >= 7).sort((a, b) => a.created - b.created);
+  waiting.slice(0, 2).forEach((t, i) => { const days = Math.floor((Date.now() - t.created) / 864e5); I2.push({id: 'wait:' + t.id, pri: 70 - i, tone: 'info', text: `"${t.title}" has been waiting ${days} days. Do it, shrink it, or drop it.`, acts: [{l: 'Do it today', f: () => placeTask(S.tasks[t.id], t0)}, {l: 'Edit it', f: () => editor(t.id, {})}, {l: 'Drop it', f: () => exec([{type: 'delete_task', id: t.id}])}]}); });
+  // 5. a workstream getting no time
+  const from7 = addD(t0, -6), tr7 = trackedIn(from7, t0), dn7 = doneIn(from7, t0);
+  wsList().forEach(w => {
+    const mine = openT.filter(t => t.ws === w.id && t.created && (Date.now() - t.created) / 864e5 >= 3);
+    if (mine.length >= 2 && !tr7[w.id] && !dn7[w.id]) { const first = mine.sort((a, b) => a.created - b.created)[0]; I2.push({id: 'neg:' + w.id, pri: 60, tone: 'info', text: `${w.name} has ${mine.length} open tasks but got no time in the last 7 days.`, acts: [{l: 'Find time today', f: () => placeTask(S.tasks[first.id], t0)}]}); }
+  });
+  // 6. a block you keep skipping, or a streak worth protecting
+  let streakShown = false;
+  blocks().filter(b => chk(b) && !isPlanBlock(b)).forEach(b => {
+    const R = recentStates(b, t0, 8), ans = R.filter(x => x.s !== 'pending'), sk = R.filter(x => x.s === 'skipped' || x.s === 'pending');
+    if (R.length >= 4 && sk.length >= 3 && sk.length / R.length >= 0.5) {
+      const byWd = {}; sk.forEach(x => { byWd[dow(x.d)] = (byWd[dow(x.d)] || 0) + 1; });
+      const wd = Object.entries(byWd).sort((a, b) => b[1] - a[1])[0];
+      const reasons = R.map(x => (dayLog(x.d)[b.id] || {}).r).filter(Boolean), top = (reasons.length ? Object.entries(reasons.reduce((m, r) => (m[r] = (m[r] || 0) + 1, m), {})).sort((a, c) => c[1] - a[1])[0][0] : '');
+      const bn = bDays(b).length <= 2 ? `${bDays(b).map(x => DNL[x]).join(' and ')} ${b.name}` : b.name;
+      I2.push({id: 'skip:' + b.id, pri: 55, tone: 'warn', text: `You missed ${bn} ${sk.length} of the last ${R.length} times${wd && wd[1] >= 2 && bDays(b).length >= 3 ? ', mostly on ' + DNL[+wd[0]] + 's' : ''}${top ? ' (usually: ' + top.toLowerCase() + ')' : ''}. A different time or a shorter block may stick better.`, acts: [{l: 'Adjust in Routine', f: () => location.hash = 'routine'}]});
+    } else if (!streakShown && ans.length >= 5) {
+      let run = 0; for (const x of R) { if (x.s === 'kept') run++; else break; }
+      if (run >= 5) { streakShown = true; I2.push({id: 'streak:' + b.id + ':' + run, pri: 20, tone: 'good', text: `${b.name}: kept ${run} times in a row. Keep it going today.`, acts: []}); }
+    }
+  });
+  // 7. work that takes longer than planned
+  const DS = durSamples().filter(x => x.d >= addD(t0, -42));
+  wsList().forEach(w => {
+    const xs = DS.filter(x => x.ws === w.id); if (xs.length < 3) return;
+    const r = median(xs.map(x => x.a / x.p));
+    if (r >= 1.4) I2.push({id: 'dur:' + w.id, pri: 40, tone: 'info', text: `${w.name} tasks take about ${r.toFixed(1)} times longer than you plan (usually ${fmtH(round5(median(xs.map(x => x.a))))}). New ${w.name} tasks now start at that length.`, acts: []});
+  });
+  // 8. what lifts your mood and energy
+  const D30 = [...Array(30)].map((_, i) => addD(t0, -i - 1)).filter(d => S.days[d]);
+  const moodDays = D30.map(d => ({d, m: +dayLog(d)._m || 0, e: +dayLog(d)._e || 0, w: +dayLog(d)._w || 0, sc: dayScore(d)})).filter(x => x.m);
+  const good = moodDays.filter(x => x.sc.due && x.sc.kept / x.sc.due >= 0.7), bad = moodDays.filter(x => x.sc.due && x.sc.kept / x.sc.due <= 0.4);
+  if (good.length >= 3 && bad.length >= 3) { const a = good.reduce((s, x) => s + x.m, 0) / good.length, c = bad.reduce((s, x) => s + x.m, 0) / bad.length; if (a - c >= 0.6) I2.push({id: 'mood:' + t0.slice(0, 7), pri: 30, tone: 'good', text: `Your mood is better on days you keep your routine: ${MOODS[Math.round(a) - 1][1].toLowerCase()} versus ${MOODS[Math.round(c) - 1][1].toLowerCase()}.`, acts: []}); }
+  const wet = moodDays.filter(x => x.e && x.w >= 6), dry = moodDays.filter(x => x.e && x.w && x.w <= 3);
+  if (wet.length >= 3 && dry.length >= 3) { const a = wet.reduce((s, x) => s + x.e, 0) / wet.length, c = dry.reduce((s, x) => s + x.e, 0) / dry.length; if (a - c >= 0.8) I2.push({id: 'water:' + t0.slice(0, 7), pri: 28, tone: 'good', text: `You report more energy on days you drink 6 or more glasses of water (${a.toFixed(1)} versus ${c.toFixed(1)}).`, acts: []}); }
+  const dis = LS.get('dp.dis', {});
+  return I2.filter(x => !dis[x.id] || Date.now() - dis[x.id] > (x.id.includes(t0) ? 864e5 * 400 : 3 * 864e5)).sort((a, b) => b.pri - a.pri);
+}
+let insCache = [];
+function renderSmart() {
+  const el = $('#smart'); if (!el) return;
+  insCache = insights(); const top = insCache.slice(0, 3);
+  el.hidden = !top.length;
+  el.innerHTML = `<div class="ch"><div><h2>Smart suggestions</h2><span class="meta">Worked out on this device from your own history</span></div>${insCache.length > 3 ? `<button class="btn ghost sm" data-nav="reports">All ${insCache.length}</button>` : ''}</div>${top.map(insRow).join('')}`;
+}
+const insRow = x => `<div class="ins ${x.tone}"><p>${esc(x.text)}</p><div class="row">${x.acts.map((a, i) => `<button class="btn ${i ? 'ghost ' : ''}sm" data-ins="${esc(x.id)}" data-ia="${i}">${esc(a.l)}</button>`).join('')}<button class="linkb" data-insx="${esc(x.id)}">Not now</button></div></div>`;
+function renderInsightsCard() {
+  const el = $('#rins'); if (!el) return;
+  insCache = insights();
+  el.innerHTML = `<div class="ch"><div><h2>What I notice</h2><span class="meta">Worked out on this device from your own history. Nothing leaves your phone.</span></div></div><p class="wksum">${weekSummary()}</p>${insCache.length ? insCache.map(insRow).join('') : '<p class="meta">Nothing worth flagging right now. Keep logging and I\'ll learn your patterns.</p>'}`;
+}
+function weekSummary() {
+  const t0 = today(), early = [1, 2].includes(dow(t0)), from = early ? addD(t0, -6) : monday(t0), days = [...Array(Math.round((parseD(t0) - parseD(from)) / 864e5) + 1)].map((_, i) => addD(from, i));
+  const tr = trackedIn(from, t0), dn = doneIn(from, t0), totT = Object.values(tr).reduce((a, b) => a + b, 0), totD = Object.values(dn).reduce((a, b) => a + b, 0);
+  const topW = Object.entries(tr).sort((a, b) => b[1] - a[1])[0];
+  let kept = 0, due = 0; days.filter(d => d < t0).forEach(d => { const sc = dayScore(d); kept += sc.kept; due += sc.due; });
+  const ms = days.map(d => +dayLog(d)._m || 0).filter(Boolean);
+  const parts = [`${early ? 'Last 7 days' : 'This week'}: <b>${totD}</b> task${totD === 1 ? '' : 's'} done`];
+  if (totT) parts.push(`<b>${fmtH(totT)}</b> tracked${topW ? `, most on ${esc(wsOf(topW[0]).name)}` : ''}`);
+  if (due) parts.push(`routine <b>${Math.round(kept / due * 100)}%</b> kept`);
+  if (ms.length) parts.push(`mood mostly ${MOODS[Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) - 1][0]}`);
+  return parts.join(' · ') + '.';
+}
+function nextBest() {
+  const t0 = today(), r = running();
+  if (r) return `You're tracking "${r.title}". Finish it, then say "stop".`;
+  const B = dayBlocks(t0).filter(b => chk(b) && ['now', 'on'].includes(bState(b, t0)))[0];
+  if (B) {
+    if (isPlanBlock(B)) return `It's ${B.name} time. Say "plan tomorrow" and I'll open the planner.`;
+    const T = blockTasks(B, t0).filter(t => !t.repeat);
+    return T.length ? `You're in ${B.name} until ${fmtT(B.end)}. Start with "${T[0].title}" (${fmtH(T[0].dur || 30)})${T[1] ? `, then "${T[1].title}"` : ''}.` : `You're in ${B.name} until ${fmtT(B.end)} with nothing on its list. Pick from Anytime, or say "add … for ${B.name}".`;
+  }
+  const n = nowMin(), nowT = dayTasks(t0).filter(t => t.time && !isDone(t, t0) && mins(t.time) <= n && mins(t.time) + (+t.dur || 30) > n)[0];
+  if (nowT) return `Now: "${nowT.title}" until ${fmtT(hm(mins(nowT.time) + (+nowT.dur || 30)))}.`;
+  const O = overdue(); if (O.length) return `Nothing is scheduled right now. Clear the oldest overdue task: "${O[0].title}" (from ${relDay(O[0].date).toLowerCase()}).`;
+  const A = live().filter(t => !t.date && !t.repeat && !isDone(t, t0)).sort((a, b) => (a.created || 0) - (b.created || 0));
+  if (A.length) return `Nothing is scheduled right now. A good pick from Anytime: "${A[0].title}" (${fmtH(A[0].dur || 30)}).`;
+  return 'You\'re clear right now. Take a break, or plan tomorrow.';
+}
+function insightsText() {
+  const L = insights();
+  return `${weekSummary().replace(/<\/?b>/g, '')}\n${L.length ? L.slice(0, 5).map(x => '• ' + x.text).join('\n') : 'Nothing worth flagging right now.'}\nI work this out on your device from your own history.`;
+}
 
 /* ================= journal ================= */
 let jDay = today(), jMon = null;
@@ -1351,6 +1522,7 @@ function rangeDays() {
   const n = rr === '30' ? 30 : 7; return [...Array(n)].map((_, i) => addD(today(), i - n + 1));
 }
 function renderReports() {
+  renderInsightsCard();
   const days = rangeDays(), t = today(), past = days.filter(d => d <= t);
   let occ = 0, dn = 0, plan = 0, trk = 0; const byP = {}, byA = {}, per = [];
   days.forEach(d => {
@@ -1433,7 +1605,7 @@ function route() {
 window.addEventListener('hashchange', route);
 
 /* ================= clicks ================= */
-const SEL = '[data-nav],[data-ck],[data-play],[data-stop],[data-edit],[data-new],[data-del],[data-close],[data-mv],[data-mvall],[data-seg],[data-item],[data-cldel],[data-answerall],[data-glang],[data-cmode],[data-theme],[data-plan],[data-plx],[data-pls],[data-plmv],[data-pldrop],[data-plall],[data-plin],[data-plput],[data-plday],[data-plout],[data-plauto],[data-pldone],[data-n2t],[data-ndel],[data-ndone],[data-nfu],[data-wk],[data-wsdel],[data-ans],[data-focus],[data-onit],[data-snooze],[data-later],[data-pausemod],[data-resume],[data-rseed],[data-level],[data-bdel],[data-bday],[data-fmin],[data-fplan],[data-fend],[data-mm],[data-mcat],[data-macct],[data-xedit],[data-recdel],[data-cdel],[data-adel],[data-chb],[data-tmode],[data-bk],[data-badd],[data-totoday],[data-water],[data-mood],[data-energy],[data-jday],[data-jmon],[data-jpick],[data-gnew],[data-gopen],[data-gyr],[data-gkind],[data-gstepadd],[data-gstepdel],[data-gdel],[data-side],[data-more]';
+const SEL = '[data-nav],[data-ck],[data-play],[data-stop],[data-edit],[data-new],[data-del],[data-close],[data-mv],[data-mvall],[data-seg],[data-item],[data-cldel],[data-answerall],[data-glang],[data-cmode],[data-theme],[data-plan],[data-plx],[data-pls],[data-plmv],[data-pldrop],[data-plall],[data-plin],[data-plput],[data-plday],[data-plout],[data-plauto],[data-pldone],[data-n2t],[data-ndel],[data-ndone],[data-nfu],[data-wk],[data-wsdel],[data-ans],[data-focus],[data-onit],[data-snooze],[data-later],[data-pausemod],[data-resume],[data-rseed],[data-level],[data-bdel],[data-bday],[data-fmin],[data-fplan],[data-fend],[data-mm],[data-mcat],[data-macct],[data-xedit],[data-recdel],[data-cdel],[data-adel],[data-chb],[data-tmode],[data-bk],[data-badd],[data-totoday],[data-water],[data-mood],[data-energy],[data-jday],[data-jmon],[data-jpick],[data-gnew],[data-gopen],[data-gyr],[data-gkind],[data-gstepadd],[data-gstepdel],[data-gdel],[data-side],[data-more],[data-ins],[data-insx]';
 document.addEventListener('click', e => {
   const el = e.target.closest(SEL); if (!el) return;
   const D = el.dataset;
@@ -1447,6 +1619,8 @@ document.addEventListener('click', e => {
   if (D.cldel !== undefined) { const b = S.blocks[el.closest('[data-bid]').dataset.bid]; const its = items(b).slice(); its.splice(+D.cldel, 1); put('blocks', {...b, items: its}); return; }
   if (D.side !== undefined) { const c = !$('#app').classList.contains('sidec'); $('#app').classList.toggle('sidec', c); LS.set('dp.side', c ? 1 : 0); el.setAttribute('aria-label', c ? 'Expand the menu' : 'Collapse the menu'); return; }
   if (D.more !== undefined) { const ms = $('#moresheet'); ms.hidden = !ms.hidden; el.setAttribute('aria-expanded', String(!ms.hidden)); return; }
+  if (D.ins) { const x = insCache.find(z => z.id === D.ins), a = x && x.acts[+D.ia]; if (a) { a.f(); setTimeout(render, 60); } return; }
+  if (D.insx) { const dis = LS.get('dp.dis', {}); dis[D.insx] = Date.now(); LS.set('dp.dis', dis); render(); toast('Hidden. I\'ll bring it up again if it still matters.'); return; }
   if (D.tmode) { LS.set('dp.tmode', D.tmode); scrolled = false; renderToday(); return; }
   if (D.bk) { const b = S.blocks[D.bk], d = D.d || today(); if (!b) return; if (bState(b, d) === 'kept') { logBlock(b.id, d, null); toast(b.name + ': not marked'); } else answer(b.id, d, 'kept'); return; }
   if (D.badd) { const b = S.blocks[D.badd]; if (!b) return; openModal(`<form data-bform="${esc(b.id)}" data-d="${D.d || today()}" autocomplete="off"><h2>Add to ${esc(b.name)}</h2><p class="meta">${fmtT(b.start)} to ${fmtT(b.end)} · goes into the first free time in this block</p><div class="f"><span>Task</span><input name="t" required placeholder="What will you do?"></div><div class="f"><span>Length</span><select name="dur">${[15, 30, 45, 60, 90, 120].map(m => `<option value="${m}"${m === 30 ? ' selected' : ''}>${fmtH(m)}</option>`).join('')}</select></div><div class="row"><button class="btn v">Add</button><button type="button" class="btn ghost" data-close>Cancel</button></div></form>`); return; }
@@ -1545,7 +1719,7 @@ document.addEventListener('submit', e => {
   const f = e.target;
   if (f.dataset.dadd) {
     e.preventDefault(); const inp = f.querySelector('input'), v = inp.value.trim(), d = f.dataset.dadd; if (!v) return;
-    const q2 = parseQuick(v), x = {id: uid(), title: q2.title || v, ws: q2.wsSet ? q2.ws : set().defWs, kind: q2.kind || 'deep', date: d, time: '', dur: q2.durSet ? q2.dur : 30, repeat: q2.repeat || '', remind: true, notes: '', log: {}, created: Date.now()};
+    const q2 = parseQuick(v), x = {id: uid(), title: q2.title || v, ws: q2.wsSet ? q2.ws : set().defWs, kind: q2.kind || 'deep', date: d, time: '', dur: q2.dur || 30, repeat: q2.repeat || '', remind: true, notes: '', log: {}, created: Date.now()};
     inp.value = ''; inp.blur();
     if (q2.time) { put('tasks', {...x, time: q2.time}); toast(`${x.title}: ${relDay(d)} ${fmtT(q2.time)}`); } else { S.tasks[x.id] = x; placeTask(x, d); }
     return;
@@ -1567,7 +1741,7 @@ document.addEventListener('submit', e => {
   if (f.dataset.plnew && plan) {
     e.preventDefault(); const inp = f.querySelector('input'), [wsSel, durSel] = f.querySelectorAll('select'), v = inp.value.trim(); if (!v) return;
     const q = parseQuick(v), id = uid();
-    const x = {id, title: q.title || v, ws: q.wsSet ? q.ws : wsSel.value, kind: q.kind || 'deep', date: plan.d, time: '', dur: q.durSet ? q.dur : +durSel.value || 30, repeat: '', remind: true, notes: '', log: {}, created: Date.now()};
+    const x = {id, title: q.title || v, ws: q.wsSet ? q.ws : wsSel.value, kind: q.kind || 'deep', date: plan.d, time: '', dur: q.durSet || q.durLearned ? q.dur : +durSel.value || 30, repeat: '', remind: true, notes: '', log: {}, created: Date.now()};
     if (q.time) { put('tasks', {...x, time: q.time}); toast(`${x.title}: ${relDay(plan.d)} ${fmtT(q.time)}`); } else { S.tasks[id] = x; placeTask(x, plan.d); }
     inp.value = ''; inp.blur(); renderPlan(); setTimeout(() => { const n = $('#plan form[data-plnew] input'); n && n.focus(); }, 50);
     return;
@@ -1821,11 +1995,12 @@ function parseExp(raw) {
 }
 
 /* ================= assistant: built-in engine ================= */
-const HELP = 'Here\'s what I understand (no AI needed):\n• "Plan tomorrow" (opens the guided planner)\n• "Move report to tomorrow after lunch" or just "reschedule report"\n• "Push everything unfinished to tomorrow"\n• "Add reading 30m every night" / "add call accountant 3pm #work"\n• "Add meditation to morning routine"\n• "Find 2 hours for the proposal before Friday"\n• "Done report" / "delete old draft"\n• "Skip learning today, work ran over" / "kept deep work"\n• "Start deep work block" / "start report timer" / "stop"\n• "Spent 450 on petrol by card" / "300 lunch cash"\n• "How much did I spend this month?" / "on food?"\n• "What\'s next?" / "my day" / "tomorrow" / "this week"\n• "How much time on Clients this week?" / "routine score"\n• "I\'m travelling till Sunday" / "resume" / "strict mode"\n• "Idea: weekly newsletter" / "waiting for laptop quote from the shop"';
+const HELP = 'Here\'s what I understand (no AI needed):\n• "Plan tomorrow" (opens the guided planner)\n• "Move report to tomorrow after lunch" or just "reschedule report"\n• "Push everything unfinished to tomorrow"\n• "Add reading 30m every night" / "add call accountant 3pm #work"\n• "Add meditation to morning routine"\n• "Find 2 hours for the proposal before Friday"\n• "Done report" / "delete old draft"\n• "Skip learning today, work ran over" / "kept deep work"\n• "Start deep work block" / "start report timer" / "stop"\n• "Spent 450 on petrol by card" / "300 lunch cash"\n• "How much did I spend this month?" / "on food?"\n• "What should I do now?" / "how am I doing?" / "summary"\n• Hindi or Gujarati time words work too: "call printer kal 3 baje", "aaj shaam MVN review"\n• "What\'s next?" / "my day" / "tomorrow" / "this week"\n• "How much time on Clients this week?" / "routine score"\n• "I\'m travelling till Sunday" / "resume" / "strict mode"\n• "Idea: weekly newsletter" / "waiting for laptop quote from the shop"';
 function choose(list, label, run) {
   return {reply: 'Which one do you mean?', btns: list.slice(0, 4).map(x => ({l: label(x), fn: () => run(x)}))};
 }
 function engine(raw) {
+  raw = understand(raw);
   const s = norm(raw); let m;
   if (!s) return null;
   if (/^(help|commands|what can you do|\?)/.test(s)) return {reply: HELP};
@@ -1843,9 +2018,12 @@ function engine(raw) {
   }
   if ((/^(how much|what did i spend|what have i spent|show (my )?(spending|expenses)|spending|budget|expenses)\b/.test(s) && /(spen|expense|budget|money|cost)/.test(s)) || (/^how much (did i |have i )?(spend |spent )?on /.test(s) && !/\btime\b/.test(s))) return {reply: spendText(s)};
   if (/^(spent|spend|paid|bought|expense|exp|purchase)\b/.test(s) || /^(₹ ?|rs\.? ?|inr ?)?\d[\d.]*k?\b(?! ?(am|pm|h\b|hr|hour|min|m\b|:))/.test(s)) { const r = parseExp(raw); if (r) return r; }
-  if (/^(whats|what is|what s) (next|now)|^next\b|what should i (do|work on)/.test(s)) return {reply: nextText()};
-  if (/^(my day|today|agenda|plan for today|whats (on )?today|what do i have today|schedule today|todays plan)/.test(s)) return {reply: agendaText(today())};
-  if (/^(tomorrow|whats tomorrow|what about tomorrow|plan for tomorrow|agenda tomorrow|what do i have tomorrow)/.test(s)) return {reply: agendaText(addD(today(), 1))};
+  if (/what should i (do|work on)|what do i do now|what now\b|kya karu|shu karu/.test(s)) return {reply: nextBest()};
+  if (/^(how am i doing|how is it going|hows it going|insights?|suggestions?|any suggestions|what do you notice|analy[sz]e( me)?|review me|my patterns|kaisa chal raha|kaise chal raha|kya haal)/.test(s)) return {reply: insightsText()};
+  if (/^(summary|week summary|weekly summary|weekly review|week review|recap|how was my week|how was this week)/.test(s)) return {reply: weekSummary().replace(/<\/?b>/g, '')};
+  if (/^(whats|what is|what s) (next|now)|^next\b/.test(s)) return {reply: nextText()};
+  if (/^(my day|today|agenda|plan for today|whats (on )?today|what do i have today|schedule today|todays plan|(what is|whats|how is|hows|show) (my )?(day|schedule|plan)( today)?|my schedule)( kya| kya hai| plan| please| schedule)?$/.test(s)) return {reply: agendaText(today())};
+  if (/^(tomorrow|whats tomorrow|what about tomorrow|plan for tomorrow|agenda tomorrow|what do i have tomorrow)( kya| kya hai| plan| please| schedule)?$/.test(s)) return {reply: agendaText(addD(today(), 1))};
   if (/^(this week|my week|week|how does my week look|whats this week)/.test(s)) return {reply: weekText()};
   if (/^(overdue|what is overdue|whats overdue|what am i behind on|behind)/.test(s)) { const O = overdue(); return {reply: O.length ? 'Overdue:\n' + O.slice(0, 10).map(t => `• ${t.title} (${relDay(t.date)})`).join('\n') + '\nSay "push everything overdue to today" to bring them back.' : 'Nothing overdue.'}; }
   if ((m = s.match(/^(?:find|block|make|reserve|get)(?: me)? (\d+(?:\.\d+)?) ?(hours?|hrs?|h|minutes?|mins?|m) (?:for|to work on|to) (.+?)(?: (before|by|on) (.+))?$/))) {
@@ -1921,6 +2099,11 @@ function engine(raw) {
     if (/^(an )?idea\b/i.test(body)) return {actions: [{type: 'add_note', kind: 'idea', text: body.replace(/^(an )?idea:?\s*/i, '')}]};
     const t = parseQuick(body); if (!t.dateSet) t.date = (t.time || t.repeat) ? today() : '';
     return {actions: [{type: 'add_task', title: t.title, date: t.date, time: t.time, dur: t.dur, ws: t.ws, repeat: t.repeat, kind: t.kind}]};
+  }
+  // No command word, but it names a day or a time: treat it as a task to add.
+  if (/\b(today|tomorrow|tonight|morning|afternoon|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}(:\d{2})? ?(am|pm))\b/.test(s) && s.split(' ').length >= 3 && !/\?$/.test(String(raw).trim())) {
+    const t = parseQuick(raw); if (!t.dateSet) t.date = today();
+    if (t.title && t.title.length > 1) return {actions: [{type: 'add_task', title: t.title, date: t.date, time: t.time, dur: t.dur, ws: t.ws, repeat: t.repeat, kind: t.kind}]};
   }
   return null;
 }
@@ -2219,7 +2402,7 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '17';
+const APP_V = '18';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;

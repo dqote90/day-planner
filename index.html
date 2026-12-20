@@ -385,6 +385,12 @@ select option{background:color-mix(in srgb,var(--vio2) 16%,#0f0e14)}
 .dadd input{flex:1 1 220px}
 .dempty{padding:22px 10px;text-align:center;color:var(--mute)}
 @media(max-width:640px){.dr{grid-template-columns:50px 28px minmax(0,1fr) auto;gap:4px 8px}.dr .sub{grid-column:2/-1}}
+.smart .ins{padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:rgba(255,255,255,.03);margin-top:10px;border-left:3px solid var(--vio)}
+.smart .ins.warn{border-left-color:var(--amb)}.smart .ins.good{border-left-color:var(--ok)}
+.smart .ins p{margin:0 0 8px;line-height:1.45}.smart .ins .row{gap:6px;align-items:center;margin:0}
+.smart .ins .linkb{margin-left:auto;font-size:13px}
+.wksum{margin:4px 0 0;color:var(--mute);line-height:1.5}.wksum b{color:var(--ink)}
+#rins{margin-bottom:16px}
 /* journal and goals */
 .vh{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .vt{font-family:Sora,Inter,sans-serif;font-size:clamp(26px,3vw,38px);margin:4px 0 4px;line-height:1.1}
@@ -443,6 +449,7 @@ select option{background:color-mix(in srgb,var(--vio2) 16%,#0f0e14)}
       <div class="tlw" id="tlw" hidden><div id="tl" class="tl"></div></div>
     </div>
     <div class="stack">
+      <div class="card smart" id="smart" hidden></div>
       <div class="card">
         <div class="ch"><div><h2>Your list</h2><span class="meta">Tap Today to fit a task into today</span></div></div>
         <div class="seg" id="tseg"><button data-s="any" class="on">Anytime</button><button data-s="over">Overdue</button><button data-s="next">Upcoming</button><button data-s="day">Today</button></div>
@@ -646,6 +653,7 @@ select option{background:color-mix(in srgb,var(--vio2) 16%,#0f0e14)}
 
 <section id="v-reports" class="view">
   <div class="rh"><h2 id="rtitle">Your week so far</h2><div class="seg" id="rseg" style="margin:0"><button data-r="week" class="on">This week</button><button data-r="7">Last 7 days</button><button data-r="30">Last 30 days</button></div></div>
+  <div class="card smart" id="rins"></div>
   <div class="kpis" id="kpis"></div>
   <div class="rgrid">
     <div class="card"><div class="ch"><h2>Tasks done per day</h2><span class="meta">Bright part is done</span></div><div class="cols" id="rcols"></div></div>
@@ -849,6 +857,6 @@ details code{color:var(--amb);overflow-wrap:anywhere}
     <div class="row"><button class="btn" id="w-connect">Connect my Google Sheet</button><button class="btn ghost" id="w-demo">Explore with sample data</button></div>
   </div>
 </div>
-<script src="app.js?v=17"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
