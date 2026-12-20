@@ -957,6 +957,8 @@ function setDayVal(d, k, v) {
   put('days', day, true);
 }
 const byStart = (a, b) => mins(a.start) - mins(b.start);
+// True while you are typing in a field inside el, so a redraw would not wipe what you typed. Buttons don't count.
+const typing = el => { const ae = document.activeElement; return !!el && el.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && !['checkbox', 'radio', 'button'].includes(ae.type); };
 function statusLine() {
   const d = today(), r = running();
   if (r) return `Tracking <b>${esc(r.title)}</b> now`;
@@ -1431,7 +1433,7 @@ function renderRoutine() {
   $('#pausebox').innerHTML = paused(d) ? `<span class="lv paused">${I.pause}Paused · ${esc(dayLog(d)._pause)}</span><button class="btn ghost sm" data-resume>Resume</button>` : `<button class="btn ghost sm" data-pausemod>${I.pause} Travelling / event</button>`;
   const B = blocks();
   $('#rseedbtn').hidden = B.length > 0;
-  if (!$('#blist').contains(document.activeElement)) {
+  if (!typing($('#blist'))) {
     $('#blist').innerHTML = B.length ? B.map(b => { const ds = bDays(b); return `<div class="brow" style="--c:${esc(wsOf(b.ws).c)}" data-bid="${esc(b.id)}">
       <input type="text" class="bn" data-bf="name" value="${esc(b.name)}" aria-label="Block name">
       <select data-bf="ws" aria-label="Workstream"><option value="">No workstream</option>${wsList().map(w => `<option value="${esc(w.id)}"${w.id === b.ws ? ' selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
@@ -1493,9 +1495,9 @@ function renderMoney() {
   if (!$('#m-date').value) $('#m-date').value = t;
   $('#mrec').innerHTML = F.rec.length ? F.rec.map(r => `<div class="dac"><div><b>${esc(r.name)}</b><small>${esc(catOf(r.cat).name)} · ${esc(acctOf(r.acct).name)} · every month on day ${+r.day || 1}</small></div><span class="n">${fmtR(r.amount)}</span><button class="ic" data-recdel="${esc(r.id)}" aria-label="Remove ${esc(r.name)}">${I.x}</button></div>`).join('') : '<p class="empty">Rent, EMIs, subscriptions: add them once and they log themselves.</p>';
   const opts = (L2, sel) => L2.map(x => `<option value="${esc(x.id)}"${x.id === sel ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
-  if (!$('#recform').contains(document.activeElement)) { $('#r-cat').innerHTML = opts(F.cats, 'rent'); $('#r-acct').innerHTML = opts(F.accts, F.defAcct); }
-  if (!$('#cedit').contains(document.activeElement)) $('#cedit').innerHTML = F.cats.map((c, i) => `<div class="erow"><input type="color" value="${esc(c.c)}" data-cf="c" data-ci="${i}" aria-label="Colour"><input type="text" value="${esc(c.name)}" data-cf="name" data-ci="${i}" aria-label="Category name"><input type="number" value="${+c.b || 0}" min="0" data-cf="b" data-ci="${i}" aria-label="Monthly budget" inputmode="numeric"><button class="ic" data-cdel="${i}" aria-label="Remove ${esc(c.name)}">${I.x}</button></div>`).join('');
-  if (!$('#aedit').contains(document.activeElement)) $('#aedit').innerHTML = F.accts.map((a, i) => `<div class="arow"><input type="text" value="${esc(a.name)}" data-af="name" data-ai="${i}" aria-label="Payment method name"><select data-af="type" data-ai="${i}" aria-label="Type"><option value="cash"${a.type === 'cash' ? ' selected' : ''}>Cash</option><option value="bank"${a.type === 'bank' ? ' selected' : ''}>UPI / bank</option><option value="card"${a.type === 'card' ? ' selected' : ''}>Credit card</option></select>${a.type === 'card' ? `<input type="number" min="1" max="31" value="${+a.bill || ''}" placeholder="Bill" data-af="bill" data-ai="${i}" aria-label="Bill day" class="cardonly"><input type="number" min="1" max="31" value="${+a.due || ''}" placeholder="Due" data-af="due" data-ai="${i}" aria-label="Due day" class="cardonly">` : '<span class="cardonly"></span><span class="cardonly"></span>'}<button class="ic" data-adel="${i}" aria-label="Remove ${esc(a.name)}">${I.x}</button></div>`).join('');
+  if (!typing($('#recform'))) { $('#r-cat').innerHTML = opts(F.cats, 'rent'); $('#r-acct').innerHTML = opts(F.accts, F.defAcct); }
+  if (!typing($('#cedit'))) $('#cedit').innerHTML = F.cats.map((c, i) => `<div class="erow"><input type="color" value="${esc(c.c)}" data-cf="c" data-ci="${i}" aria-label="Colour"><input type="text" value="${esc(c.name)}" data-cf="name" data-ci="${i}" aria-label="Category name"><input type="number" value="${+c.b || 0}" min="0" data-cf="b" data-ci="${i}" aria-label="Monthly budget" inputmode="numeric"><button class="ic" data-cdel="${i}" aria-label="Remove ${esc(c.name)}">${I.x}</button></div>`).join('');
+  if (!typing($('#aedit'))) $('#aedit').innerHTML = F.accts.map((a, i) => `<div class="arow"><input type="text" value="${esc(a.name)}" data-af="name" data-ai="${i}" aria-label="Payment method name"><select data-af="type" data-ai="${i}" aria-label="Type"><option value="cash"${a.type === 'cash' ? ' selected' : ''}>Cash</option><option value="bank"${a.type === 'bank' ? ' selected' : ''}>UPI / bank</option><option value="card"${a.type === 'card' ? ' selected' : ''}>Credit card</option></select>${a.type === 'card' ? `<input type="number" min="1" max="31" value="${+a.bill || ''}" placeholder="Bill" data-af="bill" data-ai="${i}" aria-label="Bill day" class="cardonly"><input type="number" min="1" max="31" value="${+a.due || ''}" placeholder="Due" data-af="due" data-ai="${i}" aria-label="Due day" class="cardonly">` : '<span class="cardonly"></span><span class="cardonly"></span>'}<button class="ic" data-adel="${i}" aria-label="Remove ${esc(a.name)}">${I.x}</button></div>`).join('');
 }
 function expEditor(id) {
   const e = S.exp[id]; if (!e) return; const F = fin();
@@ -1564,7 +1566,7 @@ function renderSettings() {
   $('#s-rem').value = String(st.remind);
   $('#s-level').value = level(); $('#s-levdesc').textContent = LEVELS[level()].d;
   $('#s-defws').innerHTML = wsList().map(w => `<option value="${esc(w.id)}"${w.id === st.defWs ? ' selected' : ''}>${esc(w.name)}</option>`).join('');
-  if (!$('#s-ws').contains(document.activeElement)) $('#s-ws').innerHTML = rawWs().map((w, i) => `<div class="wsr"><input type="color" value="${esc(w.c)}" data-wsc="${i}" aria-label="Colour for ${esc(w.name)}"><input type="text" value="${esc(w.name)}" data-wsn="${i}" aria-label="Workstream name"><button class="ic" data-wsdel="${i}" aria-label="Remove ${esc(w.name)}">${I.x}</button></div>`).join('');
+  if (!typing($('#s-ws'))) $('#s-ws').innerHTML = rawWs().map((w, i) => `<div class="wsr"><input type="color" value="${esc(w.c)}" data-wsc="${i}" aria-label="Colour for ${esc(w.name)}"><input type="text" value="${esc(w.name)}" data-wsn="${i}" aria-label="Workstream name"><button class="ic" data-wsdel="${i}" aria-label="Remove ${esc(w.name)}">${I.x}</button></div>`).join('');
   if (cfg && !cfg.demo) { if (document.activeElement !== $('#s-url')) $('#s-url').value = cfg.url || ''; if (document.activeElement !== $('#s-key')) $('#s-key').value = cfg.key || ''; }
   const np = 'Notification' in window ? Notification.permission : 'unsupported';
   $('#s-notif').textContent = LS.get('dp.notif', false) && np === 'granted' ? 'Alerts are on here' : 'Turn on alerts here';
@@ -2402,7 +2404,7 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '18';
+const APP_V = '19';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;
