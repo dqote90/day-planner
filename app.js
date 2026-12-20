@@ -1026,7 +1026,9 @@ function renderScene() {
 function renderTrackers() {
   const el = $('#trk'); if (!el) return;
   const d = today(), L = dayLog(d), w = +L._w || 0, goal = +set().water || 8, m = +L._m || 0, en = +L._e || 0;
-  el.innerHTML = `<div class="card tk"><div class="tkh"><b>Water</b><span>${w} of ${goal} glasses</span></div><div class="drops">${[...Array(goal)].map((_, i) => `<button type="button" class="drop${i < w ? ' on' : ''}" data-water="${i + 1}" aria-label="${i + 1} glass${i ? 'es' : ''}">${DROP}</button>`).join('')}</div></div>
+  const showW = set().waterOn === true;
+  el.classList.toggle('nowater', !showW);
+  el.innerHTML = (showW ? `<div class="card tk"><div class="tkh"><b>Water</b><span>${w} of ${goal} glasses</span></div><div class="drops">${[...Array(goal)].map((_, i) => `<button type="button" class="drop${i < w ? ' on' : ''}" data-water="${i + 1}" aria-label="${i + 1} glass${i ? 'es' : ''}">${DROP}</button>`).join('')}</div></div>` : '') + `
     <div class="card tk"><div class="tkh"><b>Mood</b><span>${m ? MOODS[m - 1][1] : 'How do you feel?'}</span></div><div class="moods">${MOODS.map(([e, n], i) => `<button type="button" class="${m === i + 1 ? 'on' : ''}" data-mood="${i + 1}" aria-label="${n}" aria-pressed="${m === i + 1}">${e}<small>${n}</small></button>`).join('')}</div></div>
     <div class="card tk"><div class="tkh"><b>Energy</b><span>${en ? en + ' of 5' : 'Tap 1 to 5'}</span></div><div class="ens">${[1, 2, 3, 4, 5].map(i => `<button type="button" class="${en === i ? 'on' : ''}" data-energy="${i}" aria-label="Energy ${i} of 5" aria-pressed="${en === i}">${i}</button>`).join('')}</div></div>`;
 }
@@ -1214,7 +1216,7 @@ function insights() {
   const good = moodDays.filter(x => x.sc.due && x.sc.kept / x.sc.due >= 0.7), bad = moodDays.filter(x => x.sc.due && x.sc.kept / x.sc.due <= 0.4);
   if (good.length >= 3 && bad.length >= 3) { const a = good.reduce((s, x) => s + x.m, 0) / good.length, c = bad.reduce((s, x) => s + x.m, 0) / bad.length; if (a - c >= 0.6) I2.push({id: 'mood:' + t0.slice(0, 7), pri: 30, tone: 'good', text: `Your mood is better on days you keep your routine: ${MOODS[Math.round(a) - 1][1].toLowerCase()} versus ${MOODS[Math.round(c) - 1][1].toLowerCase()}.`, acts: []}); }
   const wet = moodDays.filter(x => x.e && x.w >= 6), dry = moodDays.filter(x => x.e && x.w && x.w <= 3);
-  if (wet.length >= 3 && dry.length >= 3) { const a = wet.reduce((s, x) => s + x.e, 0) / wet.length, c = dry.reduce((s, x) => s + x.e, 0) / dry.length; if (a - c >= 0.8) I2.push({id: 'water:' + t0.slice(0, 7), pri: 28, tone: 'good', text: `You report more energy on days you drink 6 or more glasses of water (${a.toFixed(1)} versus ${c.toFixed(1)}).`, acts: []}); }
+  if (set().waterOn === true && wet.length >= 3 && dry.length >= 3) { const a = wet.reduce((s, x) => s + x.e, 0) / wet.length, c = dry.reduce((s, x) => s + x.e, 0) / dry.length; if (a - c >= 0.8) I2.push({id: 'water:' + t0.slice(0, 7), pri: 28, tone: 'good', text: `You report more energy on days you drink 6 or more glasses of water (${a.toFixed(1)} versus ${c.toFixed(1)}).`, acts: []}); }
   const dis = LS.get('dp.dis', {});
   return I2.filter(x => !dis[x.id] || Date.now() - dis[x.id] > (x.id.includes(t0) ? 864e5 * 400 : 3 * 864e5)).sort((a, b) => b.pri - a.pri);
 }
@@ -1583,6 +1585,7 @@ function renderSettings() {
   const gl = st.greetLangs || ['en'];
   $('#s-glangs').innerHTML = GORDER.map(k => `<button type="button" class="${gl.includes(k) ? 'on' : ''}" data-glang="${k}">${GREET[k].name} · ${esc(GREET[k].m)}</button>`).join('');
   $('#s-quoteon').checked = st.quoteOn !== false;
+  $('#s-wateron').checked = st.waterOn === true;
   if (document.activeElement !== $('#s-quotes')) $('#s-quotes').value = (st.quotes || []).map(q => q.t + (q.a ? ' — ' + q.a : '')).join('\n');
   $('#s-quotecount').textContent = `${QUOTES.length} built-in quotes${(st.quotes || []).length ? ' plus ' + st.quotes.length + ' of yours' : ''}, a new one each day.`;
   status();
@@ -1773,6 +1776,7 @@ $('#blist').addEventListener('change', e => {
 /* ================= settings controls ================= */
 $('#s-name').addEventListener('change', e => putSettings({name: e.target.value.trim()}));
 $('#s-quoteon').addEventListener('change', e => putSettings({quoteOn: e.target.checked}));
+$('#s-wateron').addEventListener('change', e => { putSettings({waterOn: e.target.checked}); renderTrackers(); });
 $('#s-quotes').addEventListener('change', e => { const qs = parseOwnQuotes(e.target.value); putSettings({quotes: qs}); toast(qs.length ? qs.length + ' quote' + (qs.length === 1 ? '' : 's') + ' of yours added to the rotation' : 'Your quotes cleared'); });
 $('#s-start').addEventListener('change', e => { scrolled = false; putSettings({start: +e.target.value}); });
 $('#s-end').addEventListener('change', e => putSettings({end: +e.target.value}));
@@ -2404,7 +2408,7 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '21';
+const APP_V = '23';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;

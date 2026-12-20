@@ -343,6 +343,10 @@ select option{background:color-mix(in srgb,var(--vio2) 16%,#0f0e14)}
 .ens button{flex:1;min-height:40px;border-radius:50%;aspect-ratio:1;max-width:44px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--mute);font-weight:600;padding:0}
 .ens button.on{color:#fff;border-color:var(--vio);background:color-mix(in srgb,var(--vio) 40%,transparent);box-shadow:0 0 14px color-mix(in srgb,var(--vio) 40%,transparent)}
 @media(max-width:900px){.trk3{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.trk3 .tk:first-child{grid-column:1/-1}}
+/* Without water: mood and energy side by side */
+.trk3.nowater{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
+@media(max-width:900px){.trk3.nowater .tk:first-child{grid-column:auto}}
+@media(max-width:420px){.trk3.nowater{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:420px){.trk3{grid-template-columns:minmax(0,1fr)}}
 /* day list */
 .tmode button{min-height:36px;padding:2px 12px}
@@ -740,6 +744,7 @@ details code{color:var(--amb);overflow-wrap:anywhere}
       <div class="f">Greeting languages (one each day, in turn)<div class="pre" id="s-glangs" style="margin-top:2px"></div></div>
       <div class="g3"><label class="f">Day starts<select id="s-start"></select></label><label class="f">Day ends<select id="s-end"></select></label><label class="f">Remind before<select id="s-rem"><option value="0">At start</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></label></div>
       <label class="f">Default workstream<select id="s-defws"></select></label>
+      <label class="chk"><input type="checkbox" id="s-wateron"> Show the water tracker on Today</label>
       <p class="msg" id="nstat">Alerts on this device pop up while the planner is open. Phone alerts when it's closed come from Google Calendar.</p>
       <div class="row" style="margin:0"><button class="btn v" id="s-notif">Turn on alerts here</button><button class="btn ghost" id="s-install" hidden>Install app</button></div>
     </div>
@@ -857,6 +862,6 @@ details code{color:var(--amb);overflow-wrap:anywhere}
     <div class="row"><button class="btn" id="w-connect">Connect my Google Sheet</button><button class="btn ghost" id="w-demo">Explore with sample data</button></div>
   </div>
 </div>
-<script src="app.js?v=21"></script>
+<script src="app.js?v=23"></script>
 </body>
 </html>
