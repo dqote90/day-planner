@@ -2404,14 +2404,13 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '19';
+const APP_V = '21';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;
   try {
-    const t = await (await fetch('./app.js?v=' + Date.now(), {cache: 'no-store'})).text();
-    const m = t.match(/const APP_V = '([^']+)'/);
-    if (m && m[1] !== APP_V) {
+    const j = await (await fetch('./version.json?t=' + Date.now(), {cache: 'no-store'})).json();
+    if (j && j.v && String(j.v) !== APP_V) {
       const ae = document.activeElement;
       const busy = !$('#ov').hidden || ($('#focus') && !$('#focus').hidden) || ($('#plan') && !$('#plan').hidden) || ($('#chat') && !$('#chat').hidden) || (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
       if (!busy || document.hidden) {
@@ -2425,7 +2424,8 @@ async function checkUpdate() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 window.addEventListener('focus', checkUpdate);
-setInterval(checkUpdate, 10 * 60 * 1000);
+setInterval(() => { if (!document.hidden) checkUpdate(); }, 2 * 60 * 1000);
+setTimeout(checkUpdate, 8000);
 // Sample data saved by an older version is replaced with the current sample data.
 if (cfg && cfg.demo && LS.get('dp.demov', 0) !== DEMO_V) { S = {settings: {}, events: [], ai: {}}; TB.forEach(k => S[k] = {}); out = {}; focusB = null; LS.set('dp.focus', null); seedDemo(); }
 $('#w-connect').onclick = () => { $('#welcome').hidden = true; LS.set('dp.seen', 1); location.hash = 'settings'; };
