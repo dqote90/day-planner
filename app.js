@@ -192,6 +192,7 @@ function bState(b, d) {
   if (!chk(b)) return within ? 'freenow' : 'free';
   if (d < bornDay(b)) return 'na';
   if (L && L.s && L.s !== 'on') return L.s;
+  if (isPlanBlock(b) && isPlanned(addD(d, 1))) return 'kept';
   if (paused(d)) return 'paused';
   if (d > t) return 'later';
   if (d < t) return 'pending';
@@ -237,7 +238,7 @@ function addChecklist(slot, name) {
   return {b: S.blocks[b.id], prev};
 }
 function pending() {
-  if (level() === 'gentle') return [];
+  if (level() === 'gentle' || paused(today())) return [];
   const outp = [];
   [addD(today(), -1), today()].forEach(d => dayBlocks(d).forEach(b => { if (bState(b, d) === 'pending') outp.push({b, d}); }));
   return outp;
@@ -272,6 +273,8 @@ function seedRoutine() {
 }
 function setPause(until, reason) {
   let d = today(); const end = until && until >= d ? until : d;
+  // Check-ins still waiting from yesterday are covered by the pause too.
+  const y = addD(d, -1); if (dayBlocks(y).some(b => bState(b, y) === 'pending')) { const yd = S.days[y] ? {...S.days[y]} : {id: y, log: {}}; yd.log = {...(yd.log || {}), _pause: reason || 'Paused'}; put('days', yd, true); }
   for (let i = 0; i < 31 && d <= end; i++, d = addD(d, 1)) {
     const day = S.days[d] ? {...S.days[d]} : {id: d, log: {}};
     day.log = {...(day.log || {}), _pause: reason || 'Paused'};
@@ -2212,7 +2215,7 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '15';
+const APP_V = '16';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;
