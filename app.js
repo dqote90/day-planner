@@ -967,21 +967,25 @@ function statusLine() {
 }
 function sceneSVG() {
   const now = new Date(), h = now.getHours() + now.getMinutes() / 60;
-  const ph = h < 5 || h >= 20 ? 'night' : h < 8 ? 'dawn' : h < 16.5 ? 'day' : 'dusk';
+  const ph = h < 5 || h >= 20 ? 'night' : h < 7.5 ? 'dawn' : h < 12 ? 'morning' : h < 16.5 ? 'day' : 'dusk';
+  // sky top, sky middle, horizon, far hill, middle hill, near hill, sun, sun glow, house wall, roof
   const P = {
-    dawn: ['#1d1a3f', '#6b4e8f', '#f4a46e', '#3b3560', '#2c2849', '#1e1b34', '#ffd8a8'],
-    day: ['#24346e', '#3f63a8', '#8fb5dc', '#2f5d55', '#244a44', '#183631', '#fff3c4'],
-    dusk: ['#1f1840', '#5b3a78', '#e9826a', '#3a2c55', '#2b2142', '#1c1630', '#ffc48a'],
-    night: ['#07061a', '#151338', '#2b2659', '#1d1b38', '#15132b', '#0e0d1f', '#f1f0ff']
+    dawn: ['#2a2a63', '#8a6aa8', '#ffb98a', '#4f4a78', '#3d3863', '#2c284b', '#ffe2b0', '#ffb37a', '#5b5478', '#8a5a6a'],
+    morning: ['#3f8be0', '#7fb8f0', '#ffe9b8', '#7cbf86', '#5aa36e', '#3f8656', '#ffd54a', '#ffb52e', '#f3e6d0', '#c8553d'],
+    day: ['#2f6fc9', '#62a2e6', '#cfe6f7', '#6fae78', '#4f9462', '#377a4c', '#fff4c2', '#ffe082', '#efe3cf', '#b84a36'],
+    dusk: ['#2b2058', '#7a4a8c', '#ff9a6a', '#4b3a66', '#3a2c55', '#281f40', '#ffc48a', '#ff8a5c', '#4a3f63', '#7a3f4f'],
+    night: ['#07061a', '#151338', '#2b2659', '#1d1b38', '#15132b', '#0e0d1f', '#f1f0ff', '#c9c4ff', '#232042', '#2f2a52']
   }[ph];
-  const t = Math.min(1, Math.max(0, (h - 6) / 13.5)), sx = 400 + t * 540, sy = 236 - Math.sin(Math.PI * t) * 176;
+  const t = Math.min(1, Math.max(0, (h - 6) / 13.5)), sx = 400 + t * 540, sy = 210 - Math.sin(Math.PI * t) * 130;
   const orb = ph === 'night'
     ? `<g class="sun-g"><circle cx="790" cy="70" r="44" fill="${P[6]}" opacity=".08"/><circle cx="790" cy="70" r="24" fill="${P[6]}"/><circle cx="800" cy="63" r="20" fill="${P[1]}"/></g>`
-    : `<g class="sun-g"><circle cx="${sx}" cy="${sy}" r="70" fill="${P[6]}" opacity=".12"/><circle cx="${sx}" cy="${sy}" r="30" fill="${P[6]}"/></g>`;
+    : `<g class="sun-g"><circle cx="${sx}" cy="${sy}" r="120" fill="url(#sung)"/><circle cx="${sx}" cy="${sy}" r="${ph === 'day' ? 30 : 34}" fill="${P[6]}"/></g>`;
+  const cloud = (x, y, k, o) => `<g opacity="${o}" fill="#fff"><ellipse cx="${x}" cy="${y}" rx="${46 * k}" ry="${16 * k}"/><ellipse cx="${x - 22 * k}" cy="${y - 8 * k}" rx="${24 * k}" ry="${17 * k}"/><ellipse cx="${x + 14 * k}" cy="${y - 14 * k}" rx="${28 * k}" ry="${21 * k}"/></g>`;
+  const clouds = ph === 'morning' || ph === 'day' ? cloud(520, 92, 1, .85) + cloud(250, 60, .7, .55) + cloud(880, 118, .85, .7) : ph === 'dawn' || ph === 'dusk' ? cloud(560, 110, .9, .25) + cloud(260, 80, .6, .18) : '';
   let stars = '';
   if (ph === 'night' || ph === 'dawn' && h < 6) for (let i = 0; i < 46; i++) { const x = (i * 211 + 37) % 1000, y = (i * 97 + 13) % 170, r = i % 5 ? 1.1 : 1.9; stars += `<circle class="star" style="animation-delay:${(i % 7) * .5}s" cx="${x}" cy="${y}" r="${r}" fill="#fff" opacity=".8"/>`; }
   const lit = ph === 'night' || ph === 'dusk';
-  const house = `<g transform="translate(838 182)"><path d="M0 22 L22 4 L44 22 V46 H0 Z" fill="${P[4]}"/><path d="M-3 24 L22 2 L47 24" fill="none" stroke="${P[3]}" stroke-width="4" stroke-linejoin="round"/><rect x="16" y="26" width="12" height="12" rx="2" fill="${lit ? '#ffd27a' : P[3]}"${lit ? ' style="filter:drop-shadow(0 0 6px #ffd27a)"' : ''}/></g>`;
+  const house = `<g transform="translate(772 186)"><path d="M2 22 L22 6 L42 22 V46 H2 Z" fill="${P[8]}"/><path d="M-4 24 L22 2 L48 24" fill="none" stroke="${P[9]}" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/><rect x="16" y="27" width="12" height="11" rx="2" fill="${lit ? '#ffd27a' : '#7fa7c9'}"${lit ? ' style="filter:drop-shadow(0 0 6px #ffd27a)"' : ''}/></g>`;
   // one flower per routine block today: bloom when kept, bud while waiting, wilted when skipped
   const B = blocks().length ? dayBlocks(today()).filter(b => chk(b) && !isPlanBlock(b)).sort(byStart) : [];
   let fl = '';
@@ -996,8 +1000,8 @@ function sceneSVG() {
     else head = `<ellipse cx="${x}" cy="${top}" rx="4.5" ry="7" fill="#6fae7a"/>`;
     fl += `<g class="bloom" style="animation-delay:${i * .4}s"><title>${esc(b.name)}</title>${stem}${head}</g>`;
   });
-  return `<svg viewBox="0 0 1000 300" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="skyg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${P[0]}"/><stop offset=".55" stop-color="${P[1]}"/><stop offset="1" stop-color="${P[2]}"/></linearGradient><linearGradient id="tint" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:var(--vio)" stop-opacity=".18"/><stop offset="1" style="stop-color:var(--vio)" stop-opacity="0"/></linearGradient></defs>
-    <rect width="1000" height="300" fill="url(#skyg)"/><rect width="1000" height="300" fill="url(#tint)"/>${stars}${orb}
+  return `<svg viewBox="0 0 1000 300" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="skyg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${P[0]}"/><stop offset=".55" stop-color="${P[1]}"/><stop offset="1" stop-color="${P[2]}"/></linearGradient><linearGradient id="tint" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:var(--vio)" stop-opacity="${ph === 'night' || ph === 'dusk' ? .18 : .06}"/><stop offset="1" style="stop-color:var(--vio)" stop-opacity="0"/></linearGradient><radialGradient id="sung"><stop offset="0" stop-color="${P[7]}" stop-opacity=".55"/><stop offset="1" stop-color="${P[7]}" stop-opacity="0"/></radialGradient></defs>
+    <rect width="1000" height="300" fill="url(#skyg)"/><rect width="1000" height="300" fill="url(#tint)"/>${stars}${orb}${clouds}
     <path d="M0 214 C150 170 290 196 430 182 C590 166 720 150 1000 176 V300 H0 Z" fill="${P[3]}"/>
     <path d="M0 240 C170 214 330 236 520 222 C700 208 840 206 1000 226 V300 H0 Z" fill="${P[4]}"/>${house}
     <path d="M0 268 C210 246 420 262 620 252 C780 244 900 248 1000 258 V300 H0 Z" fill="${P[5]}"/>${fl}</svg>`;
@@ -2215,7 +2219,7 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '16';
+const APP_V = '17';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;
