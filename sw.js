@@ -1,5 +1,5 @@
 // Day planner service worker: keeps the app working offline and shows alerts.
-const CACHE = 'dp-v14';
+const CACHE = 'dp-v15';
 const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
