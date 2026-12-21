@@ -1431,6 +1431,10 @@ function renderWeek() {
 /* ================= render: routine ================= */
 function renderRoutine() {
   const lv = level(), d = today();
+  const lvOpen = LS.get('dp.lvopen', false);
+  $('#lvtog').setAttribute('aria-expanded', lvOpen ? 'true' : 'false');
+  $('#lvtog').innerHTML = `<span>Level: <b>${LEVELS[lv].name}</b></span><span class="lvs">${LEVELS[lv].s}</span><span class="lvch">${lvOpen ? 'Close' : 'Change'}</span><svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
+  $('#levels').hidden = !lvOpen;
   $('#levels').innerHTML = Object.entries(LEVELS).map(([k, v]) => `<button class="lvc${k === lv ? ' on' : ''}" data-level="${k}"><b>${v.name}</b><span>${v.d}</span><small>${v.s}</small></button>`).join('');
   $('#pausebox').innerHTML = paused(d) ? `<span class="lv paused">${I.pause}Paused · ${esc(dayLog(d)._pause)}</span><button class="btn ghost sm" data-resume>Resume</button>` : `<button class="btn ghost sm" data-pausemod>${I.pause} Travelling / event</button>`;
   const B = blocks();
@@ -1610,7 +1614,7 @@ function route() {
 window.addEventListener('hashchange', route);
 
 /* ================= clicks ================= */
-const SEL = '[data-nav],[data-ck],[data-play],[data-stop],[data-edit],[data-new],[data-del],[data-close],[data-mv],[data-mvall],[data-seg],[data-item],[data-cldel],[data-answerall],[data-glang],[data-cmode],[data-theme],[data-plan],[data-plx],[data-pls],[data-plmv],[data-pldrop],[data-plall],[data-plin],[data-plput],[data-plday],[data-plout],[data-plauto],[data-pldone],[data-n2t],[data-ndel],[data-ndone],[data-nfu],[data-wk],[data-wsdel],[data-ans],[data-focus],[data-onit],[data-snooze],[data-later],[data-pausemod],[data-resume],[data-rseed],[data-level],[data-bdel],[data-bday],[data-fmin],[data-fplan],[data-fend],[data-mm],[data-mcat],[data-macct],[data-xedit],[data-recdel],[data-cdel],[data-adel],[data-chb],[data-tmode],[data-bk],[data-badd],[data-totoday],[data-water],[data-mood],[data-energy],[data-jday],[data-jmon],[data-jpick],[data-gnew],[data-gopen],[data-gyr],[data-gkind],[data-gstepadd],[data-gstepdel],[data-gdel],[data-side],[data-more],[data-ins],[data-insx]';
+const SEL = '[data-nav],[data-ck],[data-play],[data-stop],[data-edit],[data-new],[data-del],[data-close],[data-mv],[data-mvall],[data-seg],[data-item],[data-cldel],[data-answerall],[data-glang],[data-cmode],[data-theme],[data-plan],[data-plx],[data-pls],[data-plmv],[data-pldrop],[data-plall],[data-plin],[data-plput],[data-plday],[data-plout],[data-plauto],[data-pldone],[data-n2t],[data-ndel],[data-ndone],[data-nfu],[data-wk],[data-wsdel],[data-ans],[data-focus],[data-onit],[data-snooze],[data-later],[data-pausemod],[data-resume],[data-rseed],[data-level],[data-lvtog],[data-bdel],[data-bday],[data-fmin],[data-fplan],[data-fend],[data-mm],[data-mcat],[data-macct],[data-xedit],[data-recdel],[data-cdel],[data-adel],[data-chb],[data-tmode],[data-bk],[data-badd],[data-totoday],[data-water],[data-mood],[data-energy],[data-jday],[data-jmon],[data-jpick],[data-gnew],[data-gopen],[data-gyr],[data-gkind],[data-gstepadd],[data-gstepdel],[data-gdel],[data-side],[data-more],[data-ins],[data-insx]';
 document.addEventListener('click', e => {
   const el = e.target.closest(SEL); if (!el) return;
   const D = el.dataset;
@@ -1672,7 +1676,8 @@ document.addEventListener('click', e => {
   if (D.pausemod !== undefined) { pauseModal(); return; }
   if (D.resume !== undefined) { resume(); return; }
   if (D.rseed !== undefined) { seedRoutine(); return; }
-  if (D.level) { putSettings({level: D.level}); toast(LEVELS[D.level].name + ' level on'); return; }
+  if ('lvtog' in D) { LS.set('dp.lvopen', !LS.get('dp.lvopen', false)); renderRoutine(); return; }
+  if (D.level) { LS.set('dp.lvopen', false); putSettings({level: D.level}); toast(LEVELS[D.level].name + ' level on'); return; }
   if (D.bdel) { const b = S.blocks[D.bdel]; put('blocks', {...b, del: true}); toast('Block removed', () => put('blocks', {...S.blocks[b.id], del: false})); return; }
   if (D.bday !== undefined) { const row = el.closest('[data-bid]'), b = S.blocks[row.dataset.bid]; let ds = bDays(b); const i = +D.bday; ds = ds.includes(i) ? ds.filter(x => x !== i) : ds.concat(i).sort(); put('blocks', {...b, days: ds.join(',')}, true); el.classList.toggle('on'); return; }
   if (D.fmin !== undefined) { closeFocus(); render(); toast('Focus minimized. The block keeps running.'); return; }
@@ -2408,7 +2413,7 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '24';
+const APP_V = '26';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;
