@@ -7,11 +7,28 @@ const pad = n => String(n).padStart(2, '0');
 const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const parseD = s => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d); };
 const addD = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); return ymd(d); };
-const today = () => ymd(new Date());
+// Time zone: '' follows this device; otherwise a zone name such as 'Asia/Kolkata' chosen in Settings.
+const tzName = () => { try { return (S.settings && S.settings.tz) || ''; } catch (e) { return ''; } };
+const _tzc = {};
+const tzShift = ts => {
+  const z = tzName(); if (!z) return 0;
+  const k = z + '|' + Math.floor(ts / 9e5); if (k in _tzc) return _tzc[k];
+  let v = 0;
+  try {
+    const p = new Intl.DateTimeFormat('en-US', {timeZone: z, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'}).formatToParts(new Date(ts));
+    const g = ty => +p.find(x => x.type === ty).value, d = new Date(ts);
+    v = Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
+  } catch (e) { v = 0; }
+  return (_tzc[k] = v);
+};
+// A Date whose hours, minutes and day read as the chosen time zone's wall clock.
+const tzD = ts => new Date(ts + tzShift(ts));
+const NOW = () => tzD(Date.now());
+const today = () => ymd(NOW());
 const dow = s => parseD(s).getDay();
 const mins = t => { if (!t) return null; const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
 const hm = m => pad(Math.floor(m / 60) % 24) + ':' + pad(Math.round(m % 60));
-const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const nowMin = () => { const d = NOW(); return d.getHours() * 60 + d.getMinutes(); };
 const fmtT = t => { if (!t) return ''; let [h, m] = String(t).split(':').map(Number); const ap = h >= 12 && h < 24 ? 'pm' : 'am'; h = h % 12 || 12; return h + (m ? ':' + pad(m) : '') + ap; };
 const fmtH = m => { m = Math.round(m || 0); if (m < 60) return m + 'm'; const h = Math.floor(m / 60), r = m % 60; return h + 'h' + (r ? ' ' + r + 'm' : ''); };
 const fmtR = n => '₹' + Math.round(n || 0).toLocaleString('en-IN');
@@ -185,7 +202,7 @@ const chk = b => b.chk !== false && b.chk !== 'false';
 const dayBlocks = d => blocks().filter(b => bDays(b).includes(dow(d)));
 const dayLog = d => (S.days[d] && S.days[d].log) || {};
 const paused = d => !!dayLog(d)._pause;
-const bornDay = b => ymd(new Date(+b.created || Date.now()));
+const bornDay = b => ymd(tzD(+b.created || Date.now()));
 function bState(b, d) {
   const t = today(), L = dayLog(d)[b.id], s = mins(b.start), e = mins(b.end) || s + 60;
   const within = d === t && nowMin() >= s && nowMin() < e;
@@ -298,7 +315,7 @@ const catOf = id => fin().cats.find(c => c.id === id) || {id: 'other', name: 'Ot
 const catC = c => { if (!mono()) return c.c; const i = fin().cats.findIndex(x => x.id === c.id); return tone(i < 0 ? 0 : i + 3); };
 const acctOf = id => fin().accts.find(a => a.id === id) || {id: '', name: 'Unknown', type: 'cash'};
 const exps = () => Object.values(S.exp).filter(e => !e.del && e.date);
-const ymOff = o => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + o); return ymd(d).slice(0, 7); };
+const ymOff = o => { const d = NOW(); d.setDate(1); d.setMonth(d.getMonth() + o); return ymd(d).slice(0, 7); };
 const dimOf = ym => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
 function dayInMonth(y, m, day) { const last = new Date(y, m + 1, 0).getDate(); return ymd(new Date(y, m, Math.min(day, last))); }
 function cardCycle(a) {
@@ -313,7 +330,7 @@ function genRecurring() {
     if (!r || !+r.amount) return;
     const date = ym + '-' + pad(Math.min(+r.day || 1, dimOf(ym)));
     const id = 'r_' + r.id + '_' + ym.replace('-', '');
-    if (date > t || S.exp[id] || date < ymd(new Date(+r.created || 0))) return;
+    if (date > t || S.exp[id] || date < ymd(tzD(+r.created || 0))) return;
     put('exp', {id, date, amount: +r.amount, cat: r.cat, acct: r.acct, note: r.name, rec: r.id, created: Date.now()}, true);
   });
 }
@@ -638,7 +655,7 @@ function openFocus(id, d) {
   closeModal(); $('#focus').hidden = false; closeChat(); renderFocus(); render();
 }
 function closeFocus() { focusB = null; LS.set('dp.focus', null); $('#focus').hidden = true; }
-function focusLeft() { const b = focusB && S.blocks[focusB.id]; if (!b) return 0; return focusB.d === today() ? (mins(b.end) * 60 - (nowMin() * 60 + new Date().getSeconds())) * 1000 : 0; }
+function focusLeft() { const b = focusB && S.blocks[focusB.id]; if (!b) return 0; return focusB.d === today() ? (mins(b.end) * 60 - (nowMin() * 60 + NOW().getSeconds())) * 1000 : 0; }
 function renderFocus() {
   if (!focusB) { $('#focus').hidden = true; return; }
   const b = S.blocks[focusB.id], d = focusB.d;
@@ -658,7 +675,7 @@ function renderFocus() {
 
 /* ================= plan tomorrow (guided) ================= */
 let plan = null;
-const planTarget = () => (new Date().getHours() < 12 && !isPlanned(today())) ? today() : addD(today(), 1);
+const planTarget = () => (NOW().getHours() < 12 && !isPlanned(today())) ? today() : addD(today(), 1);
 function openPlan(d) {
   d = d || planTarget();
   const left = live().filter(t => t.date && !t.repeat && t.date < d && !isDone(t, t.date)).sort((a, b) => a.date.localeCompare(b.date) || byTime(a, b)).map(t => t.id);
@@ -920,19 +937,27 @@ const GREET = {
   en: {name: 'English', m: 'Good morning', a: 'Good afternoon', e: 'Good evening', n: 'Good evening', late: 'Working late'}
 };
 const GORDER = ['es', 'sw', 'de', 'nl', 'en'];
+// What each greeting means in English, shown under it.
+const GMEAN = {
+  es: {m: 'Good morning', a: 'Good afternoon', e: 'Good evening', n: 'Good night', late: 'Good night'},
+  sw: {m: 'Good morning', a: 'Good afternoon', e: 'Good evening', n: 'Good night', late: 'Good night'},
+  de: {m: 'Good morning', a: 'Good day', e: 'Good evening', n: 'Good evening', late: 'Good evening'},
+  nl: {m: 'Good morning', a: 'Good afternoon', e: 'Good evening', n: 'Good evening', late: 'Good evening'}
+};
 function greeting() {
-  const h = new Date().getHours(), slot = h < 5 ? 'late' : h < 12 ? 'm' : h < 17 ? 'a' : h < 20 ? 'e' : 'n';
+  const h = NOW().getHours(), slot = h < 5 ? 'late' : h < 12 ? 'm' : h < 17 ? 'a' : h < 20 ? 'e' : 'n';
   let langs = (set().greetLangs || ['en']).filter(k => GREET[k]); if (!langs.length) langs = ['en'];
   const x = parseD(today()), dn = Math.round(Date.UTC(x.getFullYear(), x.getMonth(), x.getDate()) / 864e5), code = langs[dn % langs.length];
-  return {code, text: GREET[code][slot], lang: GREET[code].name};
+  return {code, text: GREET[code][slot], lang: GREET[code].name, mean: (GMEAN[code] || {})[slot] || ''};
 }
 
 /* ================= render: header ================= */
 function renderTop() {
-  const h = new Date().getHours(), st = set();
+  const h = NOW().getHours(), st = set();
   const G = greeting();
   $('#greet').innerHTML = `<span lang="${G.code}">${esc(G.text)}</span>${st.name ? ', ' + esc(st.name) : ''} <span class="glang">${G.lang}</span>`;
-  const d = new Date(), left = dayTasks(today()).filter(t => !isDone(t, today())).length;
+  const gm = $('#gmean'); if (gm) { const on = st.greetMean !== false && G.mean; gm.hidden = !on; gm.textContent = on ? `“${G.text}” means “${G.mean}” in ${G.lang}` : ''; }
+  const d = NOW(), left = dayTasks(today()).filter(t => !isDone(t, today())).length;
   $('#dline').innerHTML = `${DNL[d.getDay()]}, ${d.getDate()} ${MNL[d.getMonth()]} · <b id="clk">${fmtT(hm(nowMin()))}</b> · ${left ? left + ' task' + (left > 1 ? 's' : '') + ' left today' : 'all clear today'}`;
   $$('.nb').forEach(b => b.classList.toggle('on', b.dataset.nav === view));
   const mb = $('.nb.more'); if (mb) mb.classList.toggle('on', ['routine', 'money', 'inbox', 'reports', 'settings'].includes(view));
@@ -976,34 +1001,74 @@ function statusLine() {
   if (paused(d)) parts.push('routine paused');
   return parts.join(' · ');
 }
-function sceneSVG() {
-  const now = new Date(), h = now.getHours() + now.getMinutes() / 60;
-  const ph = h < 5 || h >= 20 ? 'night' : h < 7.5 ? 'dawn' : h < 12 ? 'morning' : h < 16.5 ? 'day' : 'dusk';
-  // sky top, sky middle, horizon, far hill, middle hill, near hill, sun, sun glow, house wall, roof
+// Six scenes that follow the clock: early morning, morning, afternoon, evening, twilight and night.
+const scenePhase = h => h < 4.5 || h >= 20.5 ? 'night' : h < 7 ? 'early' : h < 12 ? 'morning' : h < 16.5 ? 'afternoon' : h < 19 ? 'evening' : 'twilight';
+const PH_NAME = {early: 'Early morning', morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening', twilight: 'Twilight', night: 'Night'};
+function sceneSVG(W) {
+  W = Math.max(600, Math.round(W || 1000));
+  const now = NOW(), h = now.getHours() + now.getMinutes() / 60, ph = scenePhase(h);
+  // sky (4 stops), far / middle / near hills, house wall, roof
   const P = {
-    dawn: ['#2a2a63', '#8a6aa8', '#ffb98a', '#4f4a78', '#3d3863', '#2c284b', '#ffe2b0', '#ffb37a', '#5b5478', '#8a5a6a'],
-    morning: ['#3f8be0', '#7fb8f0', '#ffe9b8', '#7cbf86', '#5aa36e', '#3f8656', '#ffd54a', '#ffb52e', '#f3e6d0', '#c8553d'],
-    day: ['#2f6fc9', '#62a2e6', '#cfe6f7', '#6fae78', '#4f9462', '#377a4c', '#fff4c2', '#ffe082', '#efe3cf', '#b84a36'],
-    dusk: ['#2b2058', '#7a4a8c', '#ff9a6a', '#4b3a66', '#3a2c55', '#281f40', '#ffc48a', '#ff8a5c', '#4a3f63', '#7a3f4f'],
-    night: ['#07061a', '#151338', '#2b2659', '#1d1b38', '#15132b', '#0e0d1f', '#f1f0ff', '#c9c4ff', '#232042', '#2f2a52']
+    early:     {sky: ['#23244f', '#56478a', '#c97a9c', '#ffc69c'], hill: ['#6e6aa2', '#504f88', '#37386a'], wall: '#bcaacb', roof: '#7d5470'},
+    morning:   {sky: ['#5aa6ee', '#8ac5f4', '#cfe8fb', '#fff0cf'], hill: ['#8ec99a', '#63ad74', '#3f8a55'], wall: '#f6ead6', roof: '#c8553d'},
+    afternoon: {sky: ['#1b68d2', '#3b8eea', '#7dbaf3', '#d4ebfb'], hill: ['#7cc67e', '#4ea862', '#2d8946'], wall: '#fbf1de', roof: '#c44a33'},
+    evening:   {sky: ['#3a3a7c', '#9d508c', '#ee7868', '#ffc06e'], hill: ['#a2735c', '#70504c', '#46313e'], wall: '#d29e7e', roof: '#7a3a36'},
+    twilight:  {sky: ['#0f1740', '#28296a', '#62407e', '#d8786a'], hill: ['#3d3e74', '#2c2c5a', '#1d1d41'], wall: '#2e2d55', roof: '#3e3668'},
+    night:     {sky: ['#03040f', '#090e29', '#121a44', '#1c2554'], hill: ['#1b2244', '#141835', '#0c1027'], wall: '#232246', roof: '#302b58'}
   }[ph];
-  const t = Math.min(1, Math.max(0, (h - 6) / 13.5)), sx = 400 + t * 540, sy = 210 - Math.sin(Math.PI * t) * 130;
-  const orb = ph === 'night'
-    ? `<g class="sun-g"><circle cx="790" cy="70" r="44" fill="${P[6]}" opacity=".08"/><circle cx="790" cy="70" r="24" fill="${P[6]}"/><circle cx="800" cy="63" r="20" fill="${P[1]}"/></g>`
-    : `<g class="sun-g"><circle cx="${sx}" cy="${sy}" r="120" fill="url(#sung)"/><circle cx="${sx}" cy="${sy}" r="${ph === 'day' ? 30 : 34}" fill="${P[6]}"/></g>`;
-  const cloud = (x, y, k, o) => `<g opacity="${o}" fill="#fff"><ellipse cx="${x}" cy="${y}" rx="${46 * k}" ry="${16 * k}"/><ellipse cx="${x - 22 * k}" cy="${y - 8 * k}" rx="${24 * k}" ry="${17 * k}"/><ellipse cx="${x + 14 * k}" cy="${y - 14 * k}" rx="${28 * k}" ry="${21 * k}"/></g>`;
-  const clouds = ph === 'morning' || ph === 'day' ? cloud(520, 92, 1, .85) + cloud(250, 60, .7, .55) + cloud(880, 118, .85, .7) : ph === 'dawn' || ph === 'dusk' ? cloud(560, 110, .9, .25) + cloud(260, 80, .6, .18) : '';
+  const X = f => Math.round(W * f), hz = 212;
+  // Sun: rises about 6:00 on the left, highest at midday, sets about 18:40 on the right.
+  const t = (h - 6) / 12.6, el = Math.sin(Math.PI * t);
+  let sun = '';
+  if (t > -0.12 && t < 1.12) {
+    const sx = X(0.12 + 0.8 * Math.min(1.05, Math.max(-0.05, t))), sy = hz - el * 178;
+    const low = Math.max(0, Math.min(1, el / 0.45));
+    const core = low < 0.5 ? '#ff8f4f' : low < 0.95 ? '#ffd15c' : '#fff7d6';
+    const glow = low < 0.5 ? '#ff7a3a' : low < 0.95 ? '#ffd36a' : '#fff3b8';
+    const r = 26 + (1 - low) * 12;
+    sun = `<circle cx="${sx}" cy="${sy}" r="${170 - low * 40}" fill="url(#sung)"/><circle cx="${sx}" cy="${sy}" r="${r}" fill="${core}"/>
+      <defs><radialGradient id="sung"><stop offset="0" stop-color="${glow}" stop-opacity="${ph === 'afternoon' ? .6 : .7}"/><stop offset="1" stop-color="${glow}" stop-opacity="0"/></radialGradient></defs>`;
+  }
+  // Moon: rises about 18:30 on the left, sets about 6:30 on the right.
+  const tm = ((h - 18.5 + 24) % 24) / 12;
+  let moon = '';
+  if ((ph === 'night' || ph === 'twilight' || (ph === 'early' && h < 5.5)) && tm <= 1) {
+    const mx = X(0.34 + 0.58 * tm), my = 200 - Math.sin(Math.PI * tm) * 160;
+    moon = `<circle cx="${mx}" cy="${my}" r="60" fill="#dfe4ff" opacity=".07"/><circle cx="${mx}" cy="${my}" r="34" fill="#dfe4ff" opacity=".08"/><circle cx="${mx}" cy="${my}" r="21" fill="#eef0ff"/><circle cx="${mx - 6}" cy="${my - 4}" r="4" fill="#cfd4f0"/><circle cx="${mx + 7}" cy="${my + 6}" r="3" fill="#cfd4f0"/><circle cx="${mx + 2}" cy="${my - 9}" r="2" fill="#cfd4f0"/>`;
+  }
+  // Stars: many at night, a few at twilight, fading ones before sunrise.
+  const nStars = ph === 'night' ? 80 : ph === 'twilight' ? 26 : ph === 'early' && h < 6 ? 18 : 0, maxY = ph === 'night' ? 190 : 110;
   let stars = '';
-  if (ph === 'night' || ph === 'dawn' && h < 6) for (let i = 0; i < 46; i++) { const x = (i * 211 + 37) % 1000, y = (i * 97 + 13) % 170, r = i % 5 ? 1.1 : 1.9; stars += `<circle class="star" style="animation-delay:${(i % 7) * .5}s" cx="${x}" cy="${y}" r="${r}" fill="#fff" opacity=".8"/>`; }
-  const lit = ph === 'night' || ph === 'dusk';
-  const house = `<g transform="translate(772 186)"><path d="M2 22 L22 6 L42 22 V46 H2 Z" fill="${P[8]}"/><path d="M-4 24 L22 2 L48 24" fill="none" stroke="${P[9]}" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/><rect x="16" y="27" width="12" height="11" rx="2" fill="${lit ? '#ffd27a' : '#7fa7c9'}"${lit ? ' style="filter:drop-shadow(0 0 6px #ffd27a)"' : ''}/></g>`;
-  // one flower per routine block today: bloom when kept, bud while waiting, wilted when skipped
+  for (let i = 0; i < nStars; i++) { const x = (i * 211 + 37) % W, y = (i * 97 + 13) % maxY, r = i % 6 ? 1.1 : 1.9; stars += `<circle class="star" style="animation-delay:${(i % 7) * .5}s" cx="${x}" cy="${y}" r="${r}" fill="#fff" opacity="${ph === 'night' ? .85 : .5}"/>`; }
+  // Clouds, coloured by the light of the hour.
+  const cloud = (x, y, k, fill, o, under) => `<g opacity="${o}"><ellipse cx="${x}" cy="${y}" rx="${50 * k}" ry="${16 * k}" fill="${under || fill}"/><ellipse cx="${x - 24 * k}" cy="${y - 9 * k}" rx="${26 * k}" ry="${18 * k}" fill="${fill}"/><ellipse cx="${x + 15 * k}" cy="${y - 15 * k}" rx="${30 * k}" ry="${22 * k}" fill="${fill}"/></g>`;
+  const C = {
+    early: [['#f6cfdc', .55, '#e9a7bf'], [[.32, 120, .8], [.62, 88, .6]]],
+    morning: [['#ffffff', .9], [[.5, 96, .9], [.27, 64, .65], [.84, 118, .8]]],
+    afternoon: [['#ffffff', .96, '#e6eefa'], [[.44, 82, 1.15], [.2, 54, .8], [.72, 110, 1.05], [.93, 62, .7]]],
+    evening: [['#ffd6b8', .85, '#f08aa8'], [[.42, 96, 1], [.18, 70, .7], [.66, 124, .85]]],
+    twilight: [['#5a4a8c', .55, '#7a4f86'], [[.34, 104, .9], [.7, 80, .7]]],
+    night: [['#262c56', .45], [[.4, 96, .9], [.75, 132, .7]]]
+  }[ph];
+  const clouds = C[1].map(([f, y, k]) => cloud(X(f), y, k, C[0][0], C[0][1], C[0][2])).join('');
+  // Morning mist, and birds in the morning and evening.
+  const mist = ph === 'early' ? `<ellipse cx="${X(.3)}" cy="206" rx="${X(.35)}" ry="10" fill="#fff" opacity=".22"/><ellipse cx="${X(.75)}" cy="230" rx="${X(.3)}" ry="9" fill="#fff" opacity=".18"/>` : '';
+  const bird = (x, y, k) => `<path d="M${x} ${y} q${5 * k} ${-5 * k} ${10 * k} 0 q${5 * k} ${-5 * k} ${10 * k} 0" fill="none" stroke="${ph === 'evening' ? '#3a2335' : '#2c3e50'}" stroke-width="1.8" stroke-linecap="round" opacity=".75"/>`;
+  const birds = ph === 'morning' ? bird(X(.58), 60, 1) + bird(X(.62), 72, .8) + bird(X(.55), 76, .7) : ph === 'evening' ? bird(X(.36), 72, 1) + bird(X(.4), 64, .8) + bird(X(.33), 82, .7) : '';
+  // Horizon glow where the sun is rising or setting.
+  const hglow = ph === 'early' ? `<ellipse cx="${X(.1)}" cy="${hz}" rx="${X(.5)}" ry="70" fill="#ffb38a" opacity=".45"/>` : ph === 'evening' ? `<ellipse cx="${X(.88)}" cy="${hz}" rx="${X(.55)}" ry="80" fill="#ff9a5a" opacity=".4"/>` : ph === 'twilight' ? `<ellipse cx="${X(.85)}" cy="${hz + 4}" rx="${X(.5)}" ry="34" fill="#f08a6a" opacity=".35"/>` : '';
+  // Windows are lit from evening until bedtime, and early in the morning.
+  const lit = ph === 'early' || ph === 'twilight' || (ph === 'evening' && h >= 17.5) || (ph === 'night' && (h >= 20.5 || h < 0.5));
+  const hx = X(.77), house = `<g transform="translate(${hx} 186)"><path d="M2 22 L22 6 L42 22 V46 H2 Z" fill="${P.wall}"/><path d="M-4 24 L22 2 L48 24" fill="none" stroke="${P.roof}" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/><rect x="16" y="27" width="12" height="11" rx="2" fill="${lit ? '#ffd27a' : ph === 'night' ? '#1a1a35' : '#8fb6d6'}"${lit ? ' style="filter:drop-shadow(0 0 7px #ffd27a)"' : ''}/></g>`;
+  const tree = (x, y, k) => `<g><rect x="${x - 2 * k}" y="${y - 4}" width="${4 * k}" height="${16 * k}" fill="${P.hill[2]}"/><circle cx="${x}" cy="${y - 10 * k}" r="${13 * k}" fill="${P.hill[2]}" opacity=".95"/><circle cx="${x + 8 * k}" cy="${y - 4 * k}" r="${9 * k}" fill="${P.hill[2]}" opacity=".9"/></g>`;
+  const trees = tree(X(.66), 214, 1) + tree(X(.9), 212, .8) + tree(X(.55), 220, .7);
+  // One flower per routine block today: bloom when kept, bud while waiting, wilted when skipped.
   const B = blocks().length ? dayBlocks(today()).filter(b => chk(b) && !isPlanBlock(b)).sort(byStart) : [];
   let fl = '';
   B.forEach((b, i) => {
-    const x = 420 + (B.length > 1 ? i * (360 / (B.length - 1)) : 180), s = bState(b, today()), c = wsOf(b.ws).c || '#c9bcff';
-    const base = 268 - Math.sin((x / 1000) * Math.PI) * 18, top = base - 46 - (i % 3) * 8;
-    const stem = `<path d="M${x} ${base} Q${x - 6} ${(base + top) / 2} ${x} ${top}" stroke="#4f8a5b" stroke-width="3" fill="none"/>`;
+    const x = X(.42) + (B.length > 1 ? i * (X(.36) / (B.length - 1)) : X(.18)), s = bState(b, today()), c = wsOf(b.ws).c || '#c9bcff';
+    const base = 268 - Math.sin((x / W) * Math.PI) * 18, top = base - 46 - (i % 3) * 8;
+    const stem = `<path d="M${x} ${base} Q${x - 6} ${(base + top) / 2} ${x} ${top}" stroke="${ph === 'night' || ph === 'twilight' ? '#2f5a45' : '#4f8a5b'}" stroke-width="3" fill="none"/>`;
     let head;
     if (s === 'kept') head = [0, 72, 144, 216, 288].map(a => `<ellipse cx="${x + Math.cos(a * Math.PI / 180) * 8}" cy="${top + Math.sin(a * Math.PI / 180) * 8}" rx="7" ry="7" fill="${esc(c)}"/>`).join('') + `<circle cx="${x}" cy="${top}" r="5" fill="#ffe59a"/>`;
     else if (s === 'partly') head = `<circle cx="${x}" cy="${top}" r="8" fill="${esc(c)}" opacity=".8"/><circle cx="${x}" cy="${top}" r="3.5" fill="#ffe59a"/>`;
@@ -1011,16 +1076,23 @@ function sceneSVG() {
     else head = `<ellipse cx="${x}" cy="${top}" rx="4.5" ry="7" fill="#6fae7a"/>`;
     fl += `<g class="bloom" style="animation-delay:${i * .4}s"><title>${esc(b.name)}</title>${stem}${head}</g>`;
   });
-  return `<svg viewBox="0 0 1000 300" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="skyg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${P[0]}"/><stop offset=".55" stop-color="${P[1]}"/><stop offset="1" stop-color="${P[2]}"/></linearGradient><linearGradient id="tint" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:var(--vio)" stop-opacity="${ph === 'night' || ph === 'dusk' ? .18 : .06}"/><stop offset="1" style="stop-color:var(--vio)" stop-opacity="0"/></linearGradient><radialGradient id="sung"><stop offset="0" stop-color="${P[7]}" stop-opacity=".55"/><stop offset="1" stop-color="${P[7]}" stop-opacity="0"/></radialGradient></defs>
-    <rect width="1000" height="300" fill="url(#skyg)"/><rect width="1000" height="300" fill="url(#tint)"/>${stars}${orb}${clouds}
-    <path d="M0 214 C150 170 290 196 430 182 C590 166 720 150 1000 176 V300 H0 Z" fill="${P[3]}"/>
-    <path d="M0 240 C170 214 330 236 520 222 C700 208 840 206 1000 226 V300 H0 Z" fill="${P[4]}"/>${house}
-    <path d="M0 268 C210 246 420 262 620 252 C780 244 900 248 1000 258 V300 H0 Z" fill="${P[5]}"/>${fl}</svg>`;
+  const S1 = P.sky;
+  return `<svg viewBox="0 0 ${W} 300" preserveAspectRatio="xMidYMax slice" data-ph="${ph}"><defs><linearGradient id="skyg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${S1[0]}"/><stop offset=".4" stop-color="${S1[1]}"/><stop offset=".72" stop-color="${S1[2]}"/><stop offset="1" stop-color="${S1[3]}"/></linearGradient></defs>
+    <rect width="${W}" height="300" fill="url(#skyg)"/>${stars}${hglow}${moon}${sun}${clouds}${birds}
+    <path d="M0 214 C${X(.15)} 170 ${X(.29)} 196 ${X(.43)} 182 C${X(.59)} 166 ${X(.72)} 150 ${W} 176 V300 H0 Z" fill="${P.hill[0]}"/>${mist}
+    <path d="M0 240 C${X(.17)} 214 ${X(.33)} 236 ${X(.52)} 222 C${X(.7)} 208 ${X(.84)} 206 ${W} 226 V300 H0 Z" fill="${P.hill[1]}"/>${trees}${house}
+    <path d="M0 268 C${X(.21)} 246 ${X(.42)} 262 ${X(.62)} 252 C${X(.78)} 244 ${X(.9)} 248 ${W} 258 V300 H0 Z" fill="${P.hill[2]}"/>${fl}</svg>`;
 }
+let _scRs; window.addEventListener('resize', () => { clearTimeout(_scRs); _scRs = setTimeout(renderScene, 200); });
 function renderScene() {
   const sk = $('#sky'); if (!sk) return;
-  const key = new Date().getHours() + '|' + new Date().getMinutes() + '|' + JSON.stringify(dayBlocks(today()).map(b => bState(b, today())));
-  if (sk.dataset.k !== key) { sk.innerHTML = sceneSVG(); sk.dataset.k = key; }
+  const W = sk.clientHeight ? Math.round(sk.clientWidth / sk.clientHeight * 300 / 50) * 50 : 1000, n = NOW();
+  const key = W + '|' + tzName() + '|' + n.getHours() + '|' + n.getMinutes() + '|' + JSON.stringify(dayBlocks(today()).map(b => bState(b, today())));
+  if (sk.dataset.k !== key) {
+    sk.innerHTML = sceneSVG(W); sk.dataset.k = key;
+    const ph = scenePhase(n.getHours() + n.getMinutes() / 60);
+    $('#scene').dataset.ph = ph; sk.setAttribute('aria-label', PH_NAME[ph] + ' scene');
+  }
   $('#status').innerHTML = statusLine();
 }
 function renderTrackers() {
@@ -1305,7 +1377,7 @@ document.addEventListener('input', e => {
 });
 
 /* ================= goals ================= */
-const defYear = () => { const n = new Date(); return n.getMonth() >= 10 ? n.getFullYear() + 1 : n.getFullYear(); };
+const defYear = () => { const n = NOW(); return n.getMonth() >= 10 ? n.getFullYear() + 1 : n.getFullYear(); };
 let gYear = defYear();
 const goals = () => (Array.isArray(set().goals) ? set().goals : []).filter(g => g && !g.del);
 const AREAS = () => wsList().map(w => ({id: w.id, name: w.name, c: w.c})).concat([{id: 'health', name: 'Health and body', c: '#7bd88f'}, {id: 'money', name: 'Money', c: '#f7d154'}, {id: 'growth', name: 'Growth', c: '#9ad0ff'}]);
@@ -1520,7 +1592,7 @@ function expEditor(id) {
 const notes = k => Object.values(S.notes).filter(n => !n.del && !n.done && n.kind === k).sort((a, b) => (+b.created || 0) - (+a.created || 0));
 function renderInbox() {
   const ideas = notes('idea'), waits = notes('wait').sort((a, b) => (a.since || '').localeCompare(b.since || ''));
-  $('#ideas').innerHTML = ideas.length ? ideas.map(n => `<li class="ni"><div><b>${esc(n.text)}</b><small>${relDay(ymd(new Date(+n.created || Date.now())))}</small></div><button class="btn ghost sm" data-n2t="${esc(n.id)}">${I.arrow} Task</button><button class="ic" data-ndel="${esc(n.id)}" aria-label="Delete idea">${I.x}</button></li>`).join('') : '<li class="empty">Your idea inbox is empty. Anything you type here stays until you act on it.</li>';
+  $('#ideas').innerHTML = ideas.length ? ideas.map(n => `<li class="ni"><div><b>${esc(n.text)}</b><small>${relDay(ymd(tzD(+n.created || Date.now())))}</small></div><button class="btn ghost sm" data-n2t="${esc(n.id)}">${I.arrow} Task</button><button class="ic" data-ndel="${esc(n.id)}" aria-label="Delete idea">${I.x}</button></li>`).join('') : '<li class="empty">Your idea inbox is empty. Anything you type here stays until you act on it.</li>';
   $('#waits').innerHTML = waits.length ? waits.map(n => { const dd = Math.round((parseD(today()) - parseD(n.since || today())) / 864e5); return `<li class="ni"><div><b>${esc(n.text)}</b><small>${n.who ? 'from ' + esc(n.who) + ' · ' : ''}since ${relDay(n.since || today())}</small></div><span class="age${dd >= 3 ? ' hot' : ''}">${dd}d</span><button class="btn ghost sm" data-nfu="${esc(n.id)}">Follow up</button><button class="ic" data-ndone="${esc(n.id)}" aria-label="Received">${I.check}</button></li>`; }).join('') : '<li class="empty">Not waiting on anyone. Add a reply or delivery you expect, and it starts counting days.</li>';
 }
 
@@ -1590,9 +1662,27 @@ function renderSettings() {
   $('#s-glangs').innerHTML = GORDER.map(k => `<button type="button" class="${gl.includes(k) ? 'on' : ''}" data-glang="${k}">${GREET[k].name} · ${esc(GREET[k].m)}</button>`).join('');
   $('#s-quoteon').checked = st.quoteOn !== false;
   $('#s-wateron').checked = st.waterOn === true;
+  $('#s-gmean').checked = st.greetMean !== false;
+  if (document.activeElement !== $('#s-tz')) { $('#s-tz').innerHTML = tzOptions(st.tz || ''); }
+  $('#s-tznow').textContent = 'Time there now: ' + fmtT(hm(nowMin())) + ', ' + fmtDay(today());
   if (document.activeElement !== $('#s-quotes')) $('#s-quotes').value = (st.quotes || []).map(q => q.t + (q.a ? ' — ' + q.a : '')).join('\n');
   $('#s-quotecount').textContent = `${QUOTES.length} built-in quotes${(st.quotes || []).length ? ' plus ' + st.quotes.length + ' of yours' : ''}, a new one each day.`;
   status();
+}
+
+const devTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } })();
+const TZ_FALLBACK = ['Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Asia/Tokyo', 'Asia/Colombo', 'Africa/Nairobi', 'Africa/Lagos', 'Africa/Johannesburg', 'Europe/London', 'Europe/Amsterdam', 'Europe/Berlin', 'Europe/Madrid', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'America/Panama', 'America/Sao_Paulo', 'Australia/Sydney', 'UTC'];
+let _tzList = null;
+function tzOffsetLabel(z) {
+  try { const p = new Intl.DateTimeFormat('en-US', {timeZone: z, timeZoneName: 'shortOffset'}).formatToParts(new Date()).find(x => x.type === 'timeZoneName'); return p ? p.value.replace('GMT', 'UTC') : ''; } catch (e) { return ''; }
+}
+function tzOptions(cur) {
+  if (!_tzList) {
+    let all = []; try { all = Intl.supportedValuesOf('timeZone'); } catch (e) {} if (!all.length) all = TZ_FALLBACK;
+    _tzList = all.map(z => ({z, l: z.replace(/_/g, ' ') + ' (' + (tzOffsetLabel(z) || 'UTC') + ')'}));
+  }
+  const list = cur && !_tzList.some(x => x.z === cur) ? [{z: cur, l: cur}, ..._tzList] : _tzList;
+  return `<option value=""${cur ? '' : ' selected'}>Same as this device${devTz ? ' (' + esc(devTz.replace(/_/g, ' ')) + ')' : ''}</option>` + list.map(x => `<option value="${esc(x.z)}"${x.z === cur ? ' selected' : ''}>${esc(x.l)}</option>`).join('');
 }
 
 /* ================= master render + routing ================= */
@@ -1781,6 +1871,8 @@ $('#blist').addEventListener('change', e => {
 /* ================= settings controls ================= */
 $('#s-name').addEventListener('change', e => putSettings({name: e.target.value.trim()}));
 $('#s-quoteon').addEventListener('change', e => putSettings({quoteOn: e.target.checked}));
+$('#s-gmean').addEventListener('change', e => putSettings({greetMean: e.target.checked}));
+$('#s-tz').addEventListener('change', e => { putSettings({tz: e.target.value}); const sk = $('#sky'); if (sk) sk.dataset.k = ''; render(); });
 $('#s-wateron').addEventListener('change', e => { putSettings({waterOn: e.target.checked}); renderTrackers(); });
 $('#s-quotes').addEventListener('change', e => { const qs = parseOwnQuotes(e.target.value); putSettings({quotes: qs}); toast(qs.length ? qs.length + ' quote' + (qs.length === 1 ? '' : 's') + ' of yours added to the rotation' : 'Your quotes cleared'); });
 $('#s-start').addEventListener('change', e => { scrolled = false; putSettings({start: +e.target.value}); });
@@ -1933,9 +2025,9 @@ function parseWhen(str) {
   }
   if (!r.date && (m = s.match(/ (\d{1,2})(?:st|nd|rd|th)? (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* /) || s.match(/ (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* (\d{1,2})(?:st|nd|rd|th)? /))) {
     const day = +(isNaN(+m[1]) ? m[2] : m[1]), mon = MN.map(x => x.toLowerCase()).indexOf(isNaN(+m[1]) ? m[1] : m[2]);
-    let y = new Date().getFullYear(), d = ymd(new Date(y, mon, day)); if (d < t) d = ymd(new Date(y + 1, mon, day)); r.date = d;
+    let y = NOW().getFullYear(), d = ymd(new Date(y, mon, day)); if (d < t) d = ymd(new Date(y + 1, mon, day)); r.date = d;
   } else if (!r.date && (m = s.match(/ (\d{1,2})[/-](\d{1,2}) /))) {
-    let y = new Date().getFullYear(), d = ymd(new Date(y, +m[2] - 1, +m[1])); if (d < t) d = ymd(new Date(y + 1, +m[2] - 1, +m[1])); r.date = d;
+    let y = NOW().getFullYear(), d = ymd(new Date(y, +m[2] - 1, +m[1])); if (d < t) d = ymd(new Date(y + 1, +m[2] - 1, +m[1])); r.date = d;
   }
   m = s.match(/ (?:at |by |around )?(\d{1,2})(?::(\d{2}))? ?(am|pm) /) || s.match(/ (?:at|around) (\d{1,2})(?::(\d{2}))? /) || s.match(/ (\d{1,2}):(\d{2}) /);
   if (m) { let h = +m[1]; const mm = +(m[2] || 0); if (m[3] === 'pm' && h < 12) h += 12; else if (m[3] === 'am' && h === 12) h = 0; else if (!m[3] && h < 8) h += 12; if (h < 24 && mm < 60) r.time = pad(h) + ':' + pad(mm); }
@@ -2413,7 +2505,7 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '26';
+const APP_V = '28';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;

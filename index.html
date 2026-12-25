@@ -309,7 +309,10 @@ select option{background:color-mix(in srgb,var(--vio2) 16%,#0f0e14)}
 /* scene header */
 .scene{position:relative;overflow:hidden;min-height:236px;padding:0;margin-bottom:16px;border-color:color-mix(in srgb,var(--vio) 30%,transparent);display:flex;align-items:flex-end}
 .sky{position:absolute;inset:0}.sky svg{display:block;width:100%;height:100%}
-.scene::before{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(90deg,rgba(7,6,12,.66),rgba(7,6,12,.28) 55%,rgba(7,6,12,0) 80%);pointer-events:none}
+.scene::before{content:"";position:absolute;inset:0;z-index:1;background:radial-gradient(ellipse 62% 105% at 0% 100%,rgba(7,6,12,.6),rgba(7,6,12,.3) 55%,rgba(7,6,12,0) 82%);pointer-events:none}
+.scene[data-ph=night]::before,.scene[data-ph=twilight]::before{background:radial-gradient(ellipse 62% 105% at 0% 100%,rgba(4,4,14,.45),rgba(4,4,14,.15) 55%,rgba(4,4,14,0) 82%)}
+.scene[data-ph=afternoon]::before,.scene[data-ph=morning]::before{background:radial-gradient(ellipse 62% 105% at 0% 100%,rgba(10,18,40,.68),rgba(10,18,40,.34) 55%,rgba(10,18,40,0) 82%)}
+.gmean{margin:-2px 0 8px;font-size:14px;font-style:italic;color:rgba(255,255,255,.82);text-shadow:0 1px 10px rgba(0,0,0,.5)}
 .sct{position:relative;z-index:2;padding:26px 28px 22px;max-width:760px}
 .sct h1{font-size:clamp(28px,3.6vw,44px);line-height:1.06;margin:0 0 8px;font-weight:700;color:#fff;text-shadow:0 2px 24px rgba(0,0,0,.5)}
 .sct .glang{top:-5px}
@@ -323,7 +326,7 @@ select option{background:color-mix(in srgb,var(--vio2) 16%,#0f0e14)}
 @keyframes twk{50%{opacity:.25}}
 .bloom{transform-box:fill-box;transform-origin:50% 100%;animation:sway 5s ease-in-out infinite}
 @keyframes sway{50%{transform:rotate(3deg)}}
-@media(max-width:640px){.scene{display:block;min-height:0}.sky{position:relative;height:150px}.scene::before{display:none}.sct{padding:16px 18px 18px}.sct h1{color:var(--ink);text-shadow:none}.status{color:var(--ink);text-shadow:none}.dline{color:var(--mute)}.dline b{color:var(--ink)}.sq{color:var(--mute)}}
+@media(max-width:640px){.gmean{color:var(--mute);text-shadow:none}.scene{display:block;min-height:0}.sky{position:relative;height:150px}.scene::before{display:none}.sct{padding:16px 18px 18px}.sct h1{color:var(--ink);text-shadow:none}.status{color:var(--ink);text-shadow:none}.dline{color:var(--mute)}.dline b{color:var(--ink)}.sq{color:var(--mute)}}
 .tlist .ti .tt b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 /* trackers */
 .trk3{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(0,.9fr);gap:12px;margin-bottom:16px}
@@ -439,6 +442,7 @@ select option{background:color-mix(in srgb,var(--vio2) 16%,#0f0e14)}
     <div class="sky" id="sky" aria-hidden="true"></div>
     <div class="sct">
       <h1 id="greet">Good day</h1>
+      <p id="gmean" class="gmean" hidden></p>
       <p id="status" class="status"></p>
       <p id="dline" class="dline">&nbsp;</p>
       <figure id="qcard" class="sq" hidden><blockquote id="qtext"></blockquote><figcaption>, <span id="qauth"></span></figcaption></figure>
@@ -755,7 +759,10 @@ details code{color:var(--amb);overflow-wrap:anywhere}
       <div class="f">Greeting languages (one each day, in turn)<div class="pre" id="s-glangs" style="margin-top:2px"></div></div>
       <div class="g3"><label class="f">Day starts<select id="s-start"></select></label><label class="f">Day ends<select id="s-end"></select></label><label class="f">Remind before<select id="s-rem"><option value="0">At start</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></label></div>
       <label class="f">Default workstream<select id="s-defws"></select></label>
+      <label class="f">Time zone<select id="s-tz"></select></label>
+      <p class="msg" id="s-tznow" style="margin-top:-4px"></p>
       <label class="chk"><input type="checkbox" id="s-wateron"> Show the water tracker on Today</label>
+      <label class="chk"><input type="checkbox" id="s-gmean" checked> Show the English meaning under the greeting</label>
       <p class="msg" id="nstat">Alerts on this device pop up while the planner is open. Phone alerts when it's closed come from Google Calendar.</p>
       <div class="row" style="margin:0"><button class="btn v" id="s-notif">Turn on alerts here</button><button class="btn ghost" id="s-install" hidden>Install app</button></div>
     </div>
@@ -873,6 +880,6 @@ details code{color:var(--amb);overflow-wrap:anywhere}
     <div class="row"><button class="btn" id="w-connect">Connect my Google Sheet</button><button class="btn ghost" id="w-demo">Explore with sample data</button></div>
   </div>
 </div>
-<script src="app.js?v=26"></script>
+<script src="app.js?v=28"></script>
 </body>
 </html>
