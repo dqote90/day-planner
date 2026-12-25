@@ -347,10 +347,163 @@ function syncDueTasks() {
   Object.values(S.tasks).filter(t => t.id.startsWith('due_') && !t.del && !A.some(a => 'due_' + a.id === t.id)).forEach(t => put('tasks', {...t, del: true}, true));
 }
 
+/* ================= Start with Google: the planner saves straight to a sheet in the person's own Google Drive ================= */
+// This sign-in key is public by design: it only names the app to Google, and works only from this site.
+const G_CLIENT = '981865920009-el9io3b2la91un1gvhjsrjr0jv0nc5qu.apps.googleusercontent.com';
+const G_SCOPE = 'https://www.googleapis.com/auth/drive.file'; // only files this app creates
+const G_COLS = {
+  tasks:  ['id', 'title', 'ws', 'kind', 'date', 'time', 'dur', 'repeat', 'remind', 'notes', 'log', 'run', 'runDate', 'cal', 'calSig', 'created', 'updated', 'del'],
+  notes:  ['id', 'text', 'kind', 'who', 'since', 'done', 'created', 'updated', 'del'],
+  blocks: ['id', 'name', 'ws', 'days', 'start', 'end', 'chk', 'plan', 'items', 'order', 'cal', 'calSig', 'created', 'updated', 'del'],
+  days:   ['id', 'log', 'updated', 'del'],
+  exp:    ['id', 'date', 'amount', 'cat', 'acct', 'note', 'rec', 'created', 'updated', 'del']
+};
+const G_JSON = {log: 1, items: 1}, G_NUM = {dur: 1, run: 1, created: 1, updated: 1, order: 1, amount: 1}, G_BOOL = {remind: 1, done: 1, del: 1, chk: 1, plan: 1};
+const GSH = 'https://sheets.googleapis.com/v4/spreadsheets/', GDR = 'https://www.googleapis.com/drive/v3/';
+let gTok = LS.get('dp.gtok', null), gNeed = false, gsi = null;
+const isG = () => !!(cfg && cfg.g);
+function gLoad() {
+  if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+  return gsi || (gsi = new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+    s.onload = () => res(); s.onerror = () => { gsi = null; rej(new Error('Google sign-in could not load. Check your internet connection.')); };
+    document.head.appendChild(s);
+  }));
+}
+// Opens Google's sign-in window. Call it straight from a tap, or the browser may block the window.
+function gAsk(prompt) {
+  const go = () => new Promise((res, rej) => {
+    const tc = google.accounts.oauth2.initTokenClient({
+      client_id: G_CLIENT, scope: G_SCOPE, login_hint: (cfg && cfg.email) || undefined,
+      callback: r => {
+        if (r.error) return rej(new Error(r.error_description || r.error));
+        if (!google.accounts.oauth2.hasGrantedAllScopes(r, G_SCOPE)) return rej(new Error('The planner needs permission to save to its own file in your Drive. Please tick that box.'));
+        gTok = {t: r.access_token, exp: Date.now() + (+r.expires_in - 120) * 1000}; LS.set('dp.gtok', gTok); gNeed = false; res(gTok.t);
+      },
+      error_callback: e => rej(new Error(e && e.type === 'popup_closed' ? 'The Google window was closed before finishing.' : e && e.type === 'popup_failed_to_open' ? 'Your browser blocked the Google window. Allow pop-ups for this site and try again.' : 'Google sign-in did not finish.'))
+    });
+    tc.requestAccessToken({prompt});
+  });
+  return window.google && google.accounts && google.accounts.oauth2 ? go() : gLoad().then(go);
+}
+function gAuthErr() { gNeed = true; const e = new Error('Your Google sign-in has expired. Tap “Reconnect Google” to keep syncing. Nothing is lost meanwhile.'); e.auth = true; return e; }
+async function gFetch(url, opt = {}) {
+  if (!gTok || gTok.exp < Date.now()) throw gAuthErr();
+  const r = await fetch(url, {...opt, headers: {'Authorization': 'Bearer ' + gTok.t, ...(opt.body ? {'Content-Type': 'application/json'} : {}), ...(opt.headers || {})}});
+  if (r.status === 401) { gTok = null; LS.set('dp.gtok', null); throw gAuthErr(); }
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  if (!r.ok) {
+    if (r.status === 404) throw new Error('Your “Day planner data” sheet was not found. It may have been deleted. Disconnect and tap Start with Google again to make a new one.');
+    throw new Error((j.error && j.error.message) || 'Google said no (' + r.status + ')');
+  }
+  return j;
+}
+const gCol = n => String.fromCharCode(64 + n);
+function gRow(t, r) {
+  const o = {};
+  G_COLS[t].forEach((c, i) => {
+    let v = r[i];
+    if (v === '' || v === null || v === undefined) return;
+    if (G_JSON[c]) { try { v = JSON.parse(v); } catch (e) { v = {}; } }
+    else if (G_NUM[c]) v = Number(v) || 0;
+    else if (G_BOOL[c]) v = v === true || v === 'TRUE' || v === 'true' || v === 1 || v === '1';
+    else v = String(v);
+    o[c] = v;
+  });
+  return o;
+}
+const gVals = (t, row) => G_COLS[t].map(c => { const v = row[c]; return v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); });
+async function gFind() {
+  const q = encodeURIComponent("appProperties has { key='dayplanner' and value='1' } and trashed=false");
+  const j = await gFetch(GDR + 'files?q=' + q + '&fields=files(id,name)&orderBy=createdTime&spaces=drive&pageSize=5');
+  return j.files && j.files[0] ? j.files[0].id : '';
+}
+async function gCreate() {
+  const f = await gFetch(GDR + 'files?fields=id', {method: 'POST', body: JSON.stringify({name: 'Day planner data', mimeType: 'application/vnd.google-apps.spreadsheet', appProperties: {dayplanner: '1'}, description: 'Your Day planner saves here. Keep this file to keep your planner.'})});
+  const id = f.id, meta = await gFetch(GSH + id + '?fields=sheets.properties');
+  const first = meta.sheets[0].properties.sheetId, names = [...TB, 'settings'];
+  await gFetch(GSH + id + ':batchUpdate', {method: 'POST', body: JSON.stringify({requests: names.map((n, i) => i === 0
+    ? {updateSheetProperties: {properties: {sheetId: first, title: n, gridProperties: {frozenRowCount: 1}}, fields: 'title,gridProperties.frozenRowCount'}}
+    : {addSheet: {properties: {title: n, gridProperties: {frozenRowCount: 1}}}})})});
+  await gFetch(GSH + id + '/values:batchUpdate', {method: 'POST', body: JSON.stringify({valueInputOption: 'RAW', data: names.map(n => ({range: n + '!A1', values: [n === 'settings' ? ['key', 'value'] : G_COLS[n]]}))})});
+  return id;
+}
+async function gRead(names) {
+  const q = names.map(n => 'ranges=' + encodeURIComponent(n === 'settings' ? 'settings!A1:B' : n + '!A1:' + gCol(G_COLS[n].length))).join('&');
+  const j = await gFetch(GSH + cfg.sheet + '/values:batchGet?' + q + '&valueRenderOption=UNFORMATTED_VALUE');
+  const o = {}; names.forEach((n, i) => o[n] = ((j.valueRanges || [])[i] || {}).values || []); return o;
+}
+function gSettingsOf(rows) { const r = rows.findIndex((x, i) => i > 0 && x[0] === 'settings'); let v = {}; if (r > 0) { try { v = JSON.parse(rows[r][1] || '{}'); } catch (e) {} } return {r: r > 0 ? r + 1 : 0, v}; }
+async function gPull() {
+  const raw = await gRead([...TB, 'settings']), data = {events: [], ai: {}};
+  TB.forEach(t => data[t] = raw[t].slice(1).filter(r => r[0]).map(r => gRow(t, r)));
+  data.settings = gSettingsOf(raw.settings).v;
+  return data;
+}
+// Same rules as the Apps Script: the newer edit of a row wins; settings are merged.
+async function gPush(ops) {
+  ops = ops.filter(o => o && o.row);
+  const names = [...new Set(ops.map(o => o.t))].filter(t => t === 'settings' || G_COLS[t]);
+  if (!names.length) return [];
+  const raw = await gRead(names), res = [], upd = [], app = {};
+  const idx = {}; names.filter(t => t !== 'settings').forEach(t => { idx[t] = {}; raw[t].forEach((r, i) => { if (i > 0 && r[0]) idx[t][r[0]] = {r: i + 1, obj: gRow(t, r)}; }); });
+  ops.forEach(op => {
+    if (op.t === 'settings') {
+      const s = gSettingsOf(raw.settings), merged = {...s.v, ...op.row}, cell = [['settings', JSON.stringify(merged)]];
+      if (s.r) upd.push({range: 'settings!A' + s.r + ':B' + s.r, values: cell}); else (app.settings = app.settings || []).push(cell[0]);
+      res.push({t: 'settings', row: merged}); return;
+    }
+    if (!G_COLS[op.t] || !op.row.id) return;
+    const ex = idx[op.t][op.row.id];
+    if (ex && (+ex.obj.updated || 0) > (+op.row.updated || 0)) { res.push({t: op.t, row: ex.obj}); return; }
+    const row = {...op.row, cal: '', calSig: ''}, vals = gVals(op.t, row);
+    if (ex) upd.push({range: op.t + '!A' + ex.r + ':' + gCol(vals.length) + ex.r, values: [vals]});
+    else (app[op.t] = app[op.t] || []).push(vals);
+    res.push({t: op.t, row});
+  });
+  if (upd.length) await gFetch(GSH + cfg.sheet + '/values:batchUpdate', {method: 'POST', body: JSON.stringify({valueInputOption: 'RAW', data: upd})});
+  for (const t of Object.keys(app)) await gFetch(GSH + cfg.sheet + '/values/' + encodeURIComponent(t + '!A1') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', {method: 'POST', body: JSON.stringify({values: app[t]})});
+  return res;
+}
+async function gApi(body) {
+  if (body.action === 'ping') return {ok: true};
+  if (body.action === 'pull') return {ok: true, data: await gPull()};
+  if (body.action === 'push') return {ok: true, rows: await gPush(body.ops || [])};
+  throw new Error('This needs the Apps Script version of the planner. The built-in assistant still works.');
+}
+// Sign in, then find this person's planner sheet in their Drive, or make one.
+async function gStart() {
+  const msg = $('#gstat'); const say = (t, c) => { if (msg) { msg.className = 'msg' + (c ? ' ' + c : ''); msg.textContent = t; } };
+  try {
+    say('Opening Google…');
+    await gAsk(isG() ? '' : 'select_account');
+    say('Finding your planner in Google Drive…');
+    let email = ''; try { email = ((await gFetch(GDR + 'about?fields=user(emailAddress)')).user || {}).emailAddress || ''; } catch (e) {}
+    let id = await gFind(); const found = !!id;
+    if (!id) { say('Making “Day planner data” in your Google Drive…'); id = await gCreate(); }
+    const wasDemo = cfg && cfg.demo, wasOther = cfg && !cfg.demo && !cfg.g;
+    if (wasDemo) { S = {settings: {}, events: [], ai: {}}; TB.forEach(k => S[k] = {}); out = {}; focusB = null; LS.set('dp.focus', null); }
+    else if (!found || !wasOther) { // bring along anything already on this device
+      TB.forEach(t => Object.values(S[t]).forEach(r => { if (r && r.id && !out[t + '|' + r.id]) out[t + '|' + r.id] = {t, row: r}; }));
+      if (Object.keys(S.settings || {}).length && !out['settings|main']) out['settings|main'] = {t: 'settings', row: S.settings};
+    }
+    cfg = {g: 1, sheet: id, email}; LS.set('dp.cfg', cfg); LS.set('dp.seen', 1); syncErr = ''; persist();
+    $('#welcome').hidden = true;
+    say('Signed in. Loading…', 'ok');
+    await sync(); render();
+    toast(found ? 'Welcome back. Your planner is loaded from Google Drive' : 'You\'re in. Your planner saves to “Day planner data” in your Google Drive');
+  } catch (e) { say(e.message || 'Sign-in did not finish', 'err'); toast(e.message || 'Sign-in did not finish'); }
+}
+async function gReconnect() {
+  try { await gAsk(''); syncErr = ''; await sync(); render(); toast('Reconnected to Google'); }
+  catch (e) { toast(e.message || 'Could not reconnect'); }
+}
+
 /* ================= sync ================= */
 let syncing = false, syncT = 0, lastSync = LS.get('dp.last', 0), syncErr = '';
 function queueSync() { clearTimeout(syncT); syncT = setTimeout(sync, 900); status(); }
 async function api(body, c = cfg) {
+  if (c && c.g) return gApi(body);
   const r = await fetch(c.url, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({...body, key: c.key})});
   let j; try { j = await r.json(); } catch (e) { throw new Error('The script did not answer. Check the Web app URL and that access is "Anyone".'); }
   if (!j.ok) throw new Error(j.error || 'Request failed');
@@ -388,7 +541,7 @@ async function sync() {
     lastSync = Date.now(); LS.set('dp.last', lastSync); syncErr = '';
     genRecurring();
     persist(); render();
-  } catch (e) { syncErr = e.message || 'Sync failed'; }
+  } catch (e) { syncErr = e.message || 'Sync failed'; if (e.auth) render(); }
   syncing = false; status();
 }
 const ago = t => { const s = Math.round((Date.now() - t) / 1000); return s < 45 ? 'just now' : s < 3600 ? Math.round(s / 60) + 'm ago' : Math.round(s / 3600) + 'h ago'; };
@@ -399,13 +552,17 @@ function status() {
   else if (!cfg) sp.textContent = 'Not connected';
   else if (syncing) { p.classList.add('busy'); sp.textContent = 'Syncing'; }
   else if (!navigator.onLine) { p.classList.add('busy'); sp.textContent = 'Offline' + (pend ? ' · ' + pend + ' to sync' : ''); }
+  else if (isG() && gNeed) { p.classList.add('err'); sp.textContent = 'Reconnect Google'; }
   else if (syncErr) { p.classList.add('err'); sp.textContent = 'Sync problem'; }
   else if (pend) { p.classList.add('busy'); sp.textContent = pend + ' to sync'; }
   else { p.classList.add('ok'); sp.textContent = lastSync ? 'Synced ' + ago(lastSync) : 'Connected'; }
   p.title = syncErr || '';
   const cs = $('#cstat');
   cs.className = 'msg' + (cfg && !cfg.demo ? (syncErr ? ' err' : ' ok') : '');
-  cs.textContent = !cfg ? 'Not connected. Your entries stay on this device until you connect.' : cfg.demo ? 'Showing sample data. Connect your sheet to start for real; the samples are removed.' : syncErr ? 'Connected, but the last sync failed: ' + syncErr : 'Connected to your Google Sheet. ' + (lastSync ? 'Last synced ' + ago(lastSync) + '.' : '');
+  cs.textContent = !cfg ? 'Not connected. Your entries stay on this device until you connect.' : cfg.demo ? 'Showing sample data. Tap Start with Google to begin for real; the samples are removed.' : syncErr ? 'Connected, but the last sync failed: ' + syncErr : 'Connected to your Google Sheet. ' + (lastSync ? 'Last synced ' + ago(lastSync) + '.' : '');
+  if (isG()) cs.innerHTML = syncErr ? esc(syncErr) : `Saving to <b>Day planner data</b> in the Google Drive of <b>${esc(cfg.email || 'your account')}</b>.${lastSync ? ' Last synced ' + ago(lastSync) + '.' : ''}`;
+  const gc = $('#gconn'); if (gc) { gc.hidden = !isG(); $('#gstartbox').hidden = isG(); $('#gopen').href = isG() ? 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(cfg.sheet) + '/edit' : '#'; $('#greauth').hidden = !(isG() && gNeed); }
+  const adv = $('#advconn'); if (adv && cfg && !cfg.demo && !cfg.g) adv.open = true;
 }
 
 /* ================= toast ================= */
@@ -962,8 +1119,9 @@ function renderTop() {
   $$('.nb').forEach(b => b.classList.toggle('on', b.dataset.nav === view));
   const mb = $('.nb.more'); if (mb) mb.classList.toggle('on', ['routine', 'money', 'inbox', 'reports', 'settings'].includes(view));
   const bn = $('#banner');
-  if (cfg && cfg.demo) { bn.hidden = false; bn.innerHTML = `This is sample data to explore. <button class="btn sm" data-nav="settings">Connect your Google Sheet</button>`; }
-  else if (!cfg) { bn.hidden = false; bn.innerHTML = `Not connected yet. Entries are kept on this device only. <button class="btn sm" data-nav="settings">Connect your Google Sheet</button>`; }
+  if (cfg && cfg.demo) { bn.hidden = false; bn.innerHTML = `This is sample data to explore. <button class="btn sm" data-gstart>Start with Google</button>`; }
+  else if (!cfg) { bn.hidden = false; bn.innerHTML = `Not saved online yet. Entries are kept on this device only. <button class="btn sm" data-gstart>Start with Google</button>`; }
+  else if (isG() && gNeed) { bn.hidden = false; bn.innerHTML = `Your Google sign-in has expired, so changes are waiting on this device. <button class="btn sm" data-greauth>Reconnect Google</button>`; }
   else bn.hidden = true;
   status();
   const ai = aiOn();
@@ -1648,7 +1806,7 @@ function renderSettings() {
   if (cfg && !cfg.demo) { if (document.activeElement !== $('#s-url')) $('#s-url').value = cfg.url || ''; if (document.activeElement !== $('#s-key')) $('#s-key').value = cfg.key || ''; }
   const np = 'Notification' in window ? Notification.permission : 'unsupported';
   $('#s-notif').textContent = LS.get('dp.notif', false) && np === 'granted' ? 'Alerts are on here' : 'Turn on alerts here';
-  if (np === 'denied') $('#nstat').textContent = 'Alerts are blocked for this site in your browser settings. Phone alerts still come from Google Calendar.';
+  if (np === 'denied') $('#nstat').textContent = 'Alerts are blocked for this site in your browser settings.' + (isG() ? '' : ' Phone alerts still come from Google Calendar.');
   const ai = S.ai || {};
   $('#aistat').textContent = ai.provider ? 'AI on · ' + ({gemini: 'Gemini', anthropic: 'Claude', openai: 'OpenAI'}[ai.provider] || ai.provider) : 'Built-in';
   $('#aistat').className = 'lv' + (ai.provider ? ' lv-firm' : '');
@@ -1704,7 +1862,7 @@ function route() {
 window.addEventListener('hashchange', route);
 
 /* ================= clicks ================= */
-const SEL = '[data-nav],[data-ck],[data-play],[data-stop],[data-edit],[data-new],[data-del],[data-close],[data-mv],[data-mvall],[data-seg],[data-item],[data-cldel],[data-answerall],[data-glang],[data-cmode],[data-theme],[data-plan],[data-plx],[data-pls],[data-plmv],[data-pldrop],[data-plall],[data-plin],[data-plput],[data-plday],[data-plout],[data-plauto],[data-pldone],[data-n2t],[data-ndel],[data-ndone],[data-nfu],[data-wk],[data-wsdel],[data-ans],[data-focus],[data-onit],[data-snooze],[data-later],[data-pausemod],[data-resume],[data-rseed],[data-level],[data-lvtog],[data-bdel],[data-bday],[data-fmin],[data-fplan],[data-fend],[data-mm],[data-mcat],[data-macct],[data-xedit],[data-recdel],[data-cdel],[data-adel],[data-chb],[data-tmode],[data-bk],[data-badd],[data-totoday],[data-water],[data-mood],[data-energy],[data-jday],[data-jmon],[data-jpick],[data-gnew],[data-gopen],[data-gyr],[data-gkind],[data-gstepadd],[data-gstepdel],[data-gdel],[data-side],[data-more],[data-ins],[data-insx]';
+const SEL = '[data-nav],[data-ck],[data-play],[data-stop],[data-edit],[data-new],[data-del],[data-close],[data-mv],[data-mvall],[data-seg],[data-item],[data-cldel],[data-answerall],[data-glang],[data-cmode],[data-theme],[data-plan],[data-plx],[data-pls],[data-plmv],[data-pldrop],[data-plall],[data-plin],[data-plput],[data-plday],[data-plout],[data-plauto],[data-pldone],[data-n2t],[data-ndel],[data-ndone],[data-nfu],[data-wk],[data-wsdel],[data-ans],[data-focus],[data-onit],[data-snooze],[data-later],[data-pausemod],[data-resume],[data-rseed],[data-level],[data-lvtog],[data-gstart],[data-greauth],[data-bdel],[data-bday],[data-fmin],[data-fplan],[data-fend],[data-mm],[data-mcat],[data-macct],[data-xedit],[data-recdel],[data-cdel],[data-adel],[data-chb],[data-tmode],[data-bk],[data-badd],[data-totoday],[data-water],[data-mood],[data-energy],[data-jday],[data-jmon],[data-jpick],[data-gnew],[data-gopen],[data-gyr],[data-gkind],[data-gstepadd],[data-gstepdel],[data-gdel],[data-side],[data-more],[data-ins],[data-insx]';
 document.addEventListener('click', e => {
   const el = e.target.closest(SEL); if (!el) return;
   const D = el.dataset;
@@ -1766,6 +1924,8 @@ document.addEventListener('click', e => {
   if (D.pausemod !== undefined) { pauseModal(); return; }
   if (D.resume !== undefined) { resume(); return; }
   if (D.rseed !== undefined) { seedRoutine(); return; }
+  if ('gstart' in D) { gStart(); return; }
+  if ('greauth' in D) { gReconnect(); return; }
   if ('lvtog' in D) { LS.set('dp.lvopen', !LS.get('dp.lvopen', false)); renderRoutine(); return; }
   if (D.level) { LS.set('dp.lvopen', false); putSettings({level: D.level}); toast(LEVELS[D.level].name + ' level on'); return; }
   if (D.bdel) { const b = S.blocks[D.bdel]; put('blocks', {...b, del: true}); toast('Block removed', () => put('blocks', {...S.blocks[b.id], del: false})); return; }
@@ -1794,7 +1954,7 @@ $('#tl').addEventListener('click', e => {
   const y = e.clientY - $('#tl').getBoundingClientRect().top, m = (+set().start) * 60 + Math.floor(y / HH * 4) * 15;
   editor(null, {date: curDay, time: hm(Math.max(0, Math.min(1425, m)))});
 });
-$('#sync').onclick = () => { if (!cfg || cfg.demo) location.hash = 'settings'; else sync(); };
+$('#sync').onclick = () => { if (!cfg || cfg.demo) location.hash = 'settings'; else if (isG() && gNeed) gReconnect(); else sync(); };
 
 /* ================= drag and drop ================= */
 let dragEnd = 0;
@@ -1901,16 +2061,19 @@ $('#s-connect').onclick = async () => {
   } catch (err) { cs.className = 'msg err'; cs.textContent = 'Could not connect: ' + (err.message === 'Failed to fetch' ? 'the script could not be reached. Check the URL, and that the deployment has access set to "Anyone".' : err.message); }
 };
 $('#s-syncnow').onclick = () => { if (cfg && !cfg.demo) sync(); else toast('Connect your sheet first'); };
+$('#s-syncnow2').onclick = () => { if (isG() && gNeed) gReconnect(); else sync(); };
+$('#s-disc2').onclick = () => $('#s-disc').click();
 $('#s-disc').onclick = () => {
   if (!cfg) return;
   const pend = Object.keys(out).length;
   openModal(`<h2>Disconnect this device?</h2><p class="meta">The planner on this device stops syncing. Your Google Sheet keeps everything${pend ? `, except ${pend} change${pend > 1 ? 's' : ''} not synced yet` : ''}.</p><div class="row end"><button class="btn ghost" data-close>Cancel</button><button class="btn" id="dyes">Disconnect</button></div>`);
-  $('#dyes').onclick = () => { cfg = null; try { localStorage.removeItem('dp.cfg'); } catch (e) {} closeModal(); render(); toast('Disconnected'); };
+  $('#dyes').onclick = () => { cfg = null; gTok = null; gNeed = false; syncErr = ''; try { localStorage.removeItem('dp.cfg'); localStorage.removeItem('dp.gtok'); } catch (e) {} closeModal(); render(); toast('Disconnected'); };
 };
 $('#ai-prov').addEventListener('change', e => { $('#ai-model').placeholder = {gemini: 'gemini-3.7-flash', anthropic: 'claude-haiku-5-5', openai: 'Type the model name', none: ''}[e.target.value] || ''; });
 $('#ai-save').onclick = async () => {
   const msg = $('#ai-msg');
   if (!cfg || cfg.demo) { msg.className = 'msg err'; msg.textContent = 'Connect your Google Sheet first. The key is stored in your script.'; return; }
+  if (isG()) { msg.className = 'msg err'; msg.textContent = 'Online AI needs the Apps Script version of the planner, which keeps your AI key private. The built-in assistant works without it.'; return; }
   msg.className = 'msg'; msg.textContent = 'Saving…';
   try {
     const j = await api({action: 'setai', provider: $('#ai-prov').value, model: $('#ai-model').value.trim(), apiKey: $('#ai-key').value.trim()});
@@ -2505,7 +2668,7 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '28';
+const APP_V = '30';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;
@@ -2529,7 +2692,9 @@ setInterval(() => { if (!document.hidden) checkUpdate(); }, 2 * 60 * 1000);
 setTimeout(checkUpdate, 8000);
 // Sample data saved by an older version is replaced with the current sample data.
 if (cfg && cfg.demo && LS.get('dp.demov', 0) !== DEMO_V) { S = {settings: {}, events: [], ai: {}}; TB.forEach(k => S[k] = {}); out = {}; focusB = null; LS.set('dp.focus', null); seedDemo(); }
-$('#w-connect').onclick = () => { $('#welcome').hidden = true; LS.set('dp.seen', 1); location.hash = 'settings'; };
+$('#w-connect').onclick = () => { $('#welcome').hidden = true; LS.set('dp.seen', 1); location.hash = 'settings'; const d = $('#advconn'); if (d) d.open = true; };
+$('#w-google').onclick = () => gStart();
+if (!cfg || cfg.demo || isG()) gLoad().catch(() => {}); // ready before the first tap
 $('#w-demo').onclick = () => { $('#welcome').hidden = true; LS.set('dp.seen', 1); cfg = {demo: true}; LS.set('dp.cfg', cfg); seedDemo(); route(); setTimeout(maybeCheckin, 900); };
 
 route();
