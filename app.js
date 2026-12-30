@@ -40,6 +40,7 @@ const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 const sv = p => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const CLIP = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>';
 const I = {
   goal: sv('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/><path d="M15 9l5-5M17 4h3v3"/>'),
   journal: sv('<path d="M6 3h11a2 2 0 0 1 2 2v16H8a3 3 0 0 1-3-3V4a1 1 0 0 1 1-1z"/><path d="M5 18a3 3 0 0 1 3-3h11M9 7h6M9 10h4"/>'),
@@ -356,7 +357,7 @@ const G_COLS = {
   notes:  ['id', 'text', 'kind', 'who', 'since', 'done', 'created', 'updated', 'del'],
   blocks: ['id', 'name', 'ws', 'days', 'start', 'end', 'chk', 'plan', 'items', 'order', 'cal', 'calSig', 'created', 'updated', 'del'],
   days:   ['id', 'log', 'updated', 'del'],
-  exp:    ['id', 'date', 'amount', 'cat', 'acct', 'note', 'rec', 'created', 'updated', 'del']
+  exp:    ['id', 'date', 'amount', 'cat', 'acct', 'note', 'rec', 'created', 'updated', 'del', 'file']
 };
 const G_JSON = {log: 1, items: 1}, G_NUM = {dur: 1, run: 1, created: 1, updated: 1, order: 1, amount: 1}, G_BOOL = {remind: 1, done: 1, del: 1, chk: 1, plan: 1};
 const GSH = 'https://sheets.googleapis.com/v4/spreadsheets/', GDR = 'https://www.googleapis.com/drive/v3/';
@@ -389,7 +390,7 @@ function gAsk(prompt) {
 function gAuthErr() { gNeed = true; const e = new Error('Your Google sign-in has expired. Tap “Reconnect Google” to keep syncing. Nothing is lost meanwhile.'); e.auth = true; return e; }
 async function gFetch(url, opt = {}) {
   if (!gTok || gTok.exp < Date.now()) throw gAuthErr();
-  const r = await fetch(url, {...opt, headers: {'Authorization': 'Bearer ' + gTok.t, ...(opt.body ? {'Content-Type': 'application/json'} : {}), ...(opt.headers || {})}});
+  const r = await fetch(url, {...opt, headers: {'Authorization': 'Bearer ' + gTok.t, ...(typeof opt.body === 'string' ? {'Content-Type': 'application/json'} : {}), ...(opt.headers || {})}});
   if (r.status === 401) { gTok = null; LS.set('dp.gtok', null); throw gAuthErr(); }
   let j = {}; try { j = await r.json(); } catch (e) {}
   if (!r.ok) {
@@ -436,6 +437,8 @@ async function gRead(names) {
 function gSettingsOf(rows) { const r = rows.findIndex((x, i) => i > 0 && x[0] === 'settings'); let v = {}; if (r > 0) { try { v = JSON.parse(rows[r][1] || '{}'); } catch (e) {} } return {r: r > 0 ? r + 1 : 0, v}; }
 async function gPull() {
   const raw = await gRead([...TB, 'settings']), data = {events: [], ai: {}};
+  const fix = TB.filter(t => (raw[t][0] || []).length < G_COLS[t].length).map(t => ({range: t + '!A1', values: [G_COLS[t]]}));
+  if (fix.length) await gFetch(GSH + cfg.sheet + '/values:batchUpdate', {method: 'POST', body: JSON.stringify({valueInputOption: 'RAW', data: fix})});
   TB.forEach(t => data[t] = raw[t].slice(1).filter(r => r[0]).map(r => gRow(t, r)));
   data.settings = gSettingsOf(raw.settings).v;
   return data;
@@ -464,6 +467,19 @@ async function gPush(ops) {
   if (upd.length) await gFetch(GSH + cfg.sheet + '/values:batchUpdate', {method: 'POST', body: JSON.stringify({valueInputOption: 'RAW', data: upd})});
   for (const t of Object.keys(app)) await gFetch(GSH + cfg.sheet + '/values/' + encodeURIComponent(t + '!A1') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', {method: 'POST', body: JSON.stringify({values: app[t]})});
   return res;
+}
+async function gBillsFolder() {
+  if (cfg.bills) return cfg.bills;
+  const q = encodeURIComponent("appProperties has { key='dayplannerbills' and value='1' } and trashed=false");
+  let id = (((await gFetch(GDR + 'files?q=' + q + '&fields=files(id)&spaces=drive&pageSize=1')).files || [])[0] || {}).id;
+  if (!id) id = (await gFetch(GDR + 'files?fields=id', {method: 'POST', body: JSON.stringify({name: 'Day planner bills', mimeType: 'application/vnd.google-apps.folder', appProperties: {dayplannerbills: '1'}})})).id;
+  cfg.bills = id; LS.set('dp.cfg', cfg); return id;
+}
+async function gUpload(blob, name) {
+  const fd = new FormData();
+  fd.append('metadata', new Blob([JSON.stringify({name, parents: [await gBillsFolder()]})], {type: 'application/json'}));
+  fd.append('file', blob, name);
+  return (await gFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {method: 'POST', body: fd})).id;
 }
 async function gApi(body) {
   if (body.action === 'ping') return {ok: true};
@@ -1723,7 +1739,7 @@ function renderMoney() {
   const ql = mq.toLowerCase(), L = E.filter(e => !ql || (e.note + ' ' + catOf(e.cat).name + ' ' + acctOf(e.acct).name).toLowerCase().includes(ql)).sort((a, b) => b.date.localeCompare(a.date) || (+b.created || 0) - (+a.created || 0));
   $('#mcount').textContent = L.length + ' in ' + mName;
   let lastD = '';
-  $('#mlist').innerHTML = L.length ? L.slice(0, 200).map(e => { const c = {...catOf(e.cat), c: catC(catOf(e.cat))}, hd = e.date !== lastD ? `<li class="xd">${relDay(e.date)}</li>` : ''; lastD = e.date; return hd + `<li class="xi" data-xedit="${esc(e.id)}" style="--c:${esc(c.c)}"><i class="dot"></i><div><b>${esc(e.note || c.name)}</b><small>${esc(c.name)} · ${esc(acctOf(e.acct).name)}${e.rec ? ' · recurring' : ''}</small></div><span class="n">${fmtR(e.amount)}</span></li>`; }).join('') : '<li class="empty">No expenses here yet.</li>';
+  $('#mlist').innerHTML = L.length ? L.slice(0, 200).map(e => { const c = {...catOf(e.cat), c: catC(catOf(e.cat))}, hd = e.date !== lastD ? `<li class="xd">${relDay(e.date)}</li>` : ''; lastD = e.date; return hd + `<li class="xi" data-xedit="${esc(e.id)}" style="--c:${esc(c.c)}"><i class="dot"></i><div><b>${esc(e.note || c.name)}</b><small>${esc(c.name)} · ${esc(acctOf(e.acct).name)}${e.rec ? ' · recurring' : ''}${e.file ? ' · bill' : ''}</small></div><span class="n">${fmtR(e.amount)}</span></li>`; }).join('') : '<li class="empty">No expenses here yet.</li>';
   if (!msel.cat || !F.cats.some(c => c.id === msel.cat)) msel.cat = F.cats[0].id;
   if (!msel.acct || !F.accts.some(a => a.id === msel.acct)) msel.acct = F.defAcct && F.accts.some(a => a.id === F.defAcct) ? F.defAcct : F.accts[0].id;
   $('#m-cats').innerHTML = F.cats.map(c => `<button type="button" class="${c.id === msel.cat ? 'on' : ''}" data-mcat="${esc(c.id)}" style="--c:${esc(catC(c))}">${esc(c.name)}</button>`).join('');
@@ -1741,8 +1757,11 @@ function expEditor(id) {
     <label class="f">Amount (₹)<input type="number" id="x-amt" min="0" step="any" inputmode="decimal" value="${+e.amount}"></label>
     <div class="g2"><label class="f">Category<select id="x-cat">${F.cats.map(c => `<option value="${esc(c.id)}"${c.id === e.cat ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><label class="f">Paid with<select id="x-acct">${F.accts.map(a => `<option value="${esc(a.id)}"${a.id === e.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label></div>
     <div class="g2"><label class="f">Date<input type="date" id="x-date" value="${esc(e.date)}"></label><label class="f">Note<input type="text" id="x-note" value="${esc(e.note)}"></label></div>
+    <div class="billrow">${e.file ? `<a class="btn ghost sm" href="${billUrl(e.file)}" target="_blank" rel="noopener">${CLIP} View bill</a><button type="button" class="btn ghost sm" id="x-unbill">Remove from expense</button>` : `<label class="btn ghost sm">${CLIP} Attach bill<input type="file" id="x-bill" accept="image/*,application/pdf" hidden></label><span class="meta">Photo or PDF</span>`}</div>
     <div class="row end"><button type="button" class="btn ghost danger" id="x-del">${I.trash} Delete</button><span class="sp"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div></form>`);
   $('#xf').onsubmit = ev => { ev.preventDefault(); const a = parseFloat($('#x-amt').value); if (!(a > 0)) return; put('exp', {...e, amount: a, cat: $('#x-cat').value, acct: $('#x-acct').value, date: $('#x-date').value || e.date, note: $('#x-note').value.trim()}); closeModal(); toast('Saved'); };
+  const xb = $('#x-bill'); if (xb) xb.onchange = async ev => { const f = ev.target.files && ev.target.files[0]; if (!f) return; closeModal(); if (await attachBill(id, f)) expEditor(id); };
+  const xu = $('#x-unbill'); if (xu) xu.onclick = () => { put('exp', {...S.exp[id], file: ''}); closeModal(); toast('Bill removed from the expense. The file stays in your Google Drive.', () => put('exp', {...S.exp[id], file: e.file})); };
   $('#x-del').onclick = () => { put('exp', {...e, del: true}); closeModal(); toast('Expense deleted', () => put('exp', {...S.exp[id], del: false})); };
 }
 
@@ -2099,13 +2118,105 @@ $('#s-import').onchange = async e => {
   e.target.value = '';
 };
 
+/* ================= bills: attach a photo or PDF, and read the amount and date from a photo ================= */
+// Reads amount, date and shop name from bill text (Indian bills: day before month).
+function readBill(text, todayStr) {
+  const lines = String(text || '').split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const num = s => [...s.replace(/[oO](?=\d)|(?<=\d)[oO]/g, '0').matchAll(/(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?!\s*%)(?![\d/:-])/g)].map(x => parseFloat(x[1].replace(/,/g, ''))).filter(n => n > 0 && n < 1e7);
+  const RANK = [[/grand\s*total|total\s*amount|amount\s*payable|net\s*payable|net\s*amount|bill\s*amount|total\s*payable|amount\s*due|balance\s*due/i, 3], [/(^|\W)total(?!\s*(qty|quantity|items?|savings?|discount|tax|gst))/i, 2], [/amount|amt|paid|rs\.?|₹|inr/i, 1]];
+  let best = null;
+  lines.forEach((l, i) => {
+    if (/sub\s*-?\s*total|gst|cgst|sgst|igst|tax\b|discount|saving|rate\b|qty|change|round/i.test(l) && !/grand|net|payable/i.test(l)) return;
+    for (const [re, w] of RANK) if (re.test(l)) { let ns = num(l); if (!ns.length && lines[i + 1]) ns = num(lines[i + 1]); if (ns.length) { const v = ns[ns.length - 1]; if (!best || w > best.w || (w === best.w && v > best.v)) best = {v, w}; } break; }
+  });
+  let amount = best ? best.v : 0;
+  if (!amount) { const all = lines.flatMap(num).filter(n => n % 1 !== 0 || n >= 10); if (all.length) amount = Math.max(...all); }
+  const MON = {jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12};
+  const T = todayStr ? new Date(todayStr + 'T12:00') : new Date(), mk = (y, m, d) => { if (y < 100) y += 2000; const dt = new Date(y, m - 1, d, 12); if (dt.getMonth() !== m - 1 || dt > new Date(T.getTime() + 864e5) || dt < new Date(T.getTime() - 730 * 864e5)) return ''; return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0'); };
+  let date = '';
+  const all = lines.join('\n');
+  let m;
+  if (!date && (m = all.match(/\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/))) date = mk(+m[1], +m[2], +m[3]);
+  if (!date && (m = all.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b/))) date = mk(+m[3], +m[2], +m[1]) || mk(+m[3], +m[1], +m[2]);
+  if (!date && (m = all.match(/\b(\d{1,2})(?:st|nd|rd|th)?[\s-]*(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*[\s,-]*(\d{2,4})\b/i))) date = mk(+m[3], MON[m[2].toLowerCase()], +m[1]);
+  if (!date && (m = all.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*[\s.-]*(\d{1,2})(?:st|nd|rd|th)?,?[\s-]*(\d{2,4})\b/i))) date = mk(+m[3], MON[m[1].toLowerCase()], +m[2]);
+  const shop = (lines.find((l, i) => i < 4 && /[a-z]{3}/i.test(l) && !/tax\s*invoice|gstin|invoice|receipt|bill\s*no|date|cash\s*memo|^\W*welcome/i.test(l)) || '').replace(/[^\w &'.-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  return {amount: Math.round(amount * 100) / 100, date, shop, text: lines.join('\n')};
+}
+
+const loadJs = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('The bill reader could not load. Check your internet and try again.')); document.head.appendChild(s); });
+let ocrP = null, ocrLog = null;
+// The reader runs on this device. Its files come from this site the first time (about 10 MB) and are kept after that.
+function ocrReady() {
+  return ocrP || (ocrP = (async () => {
+    if (!window.Tesseract) await loadJs('ocr/tesseract.min.js');
+    const base = new URL('ocr/', location.href).href;
+    return Tesseract.createWorker('eng', 1, {workerPath: base + 'worker.min.js', corePath: base, langPath: base, gzip: true, logger: m => ocrLog && ocrLog(m)});
+  })().catch(e => { ocrP = null; throw e; }));
+}
+async function shrinkImg(file, max, q) {
+  if (!/^image\//.test(file.type)) return file;
+  try {
+    const bm = await createImageBitmap(file, {imageOrientation: 'from-image'}), k = Math.min(1, max / Math.max(bm.width, bm.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
+    c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
+    return await new Promise(r => c.toBlob(b => r(b || file), 'image/jpeg', q));
+  } catch (e) { return file; }
+}
+const b64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(new Error('Could not read the file')); r.readAsDataURL(blob); });
+const billUrl = id => 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view';
+const billName = (x, f) => `Bill ${x.date || today()} ${(x.note || catOf(x.cat).name || '').replace(/[^\w -]/g, '').slice(0, 40)} ${fmtR(x.amount).replace(/[^\d.]/g, '')}`.replace(/\s+/g, ' ').trim() + (/pdf/.test(f.type) ? '.pdf' : '.jpg');
+// Saves the bill to Google Drive: your own Apps Script folder, or the planner's folder in your Drive.
+async function uploadBill(file, x) {
+  if (!cfg || cfg.demo) throw new Error('Sign in with Google to save bill photos. The expense itself is saved.');
+  if (!navigator.onLine) throw new Error('No internet right now. The expense is saved; attach the bill later from the expense.');
+  if (file.size > 10 * 1024 * 1024) throw new Error('That file is over 10 MB.');
+  const blob = /^image\//.test(file.type) ? await shrinkImg(file, 1700, 0.82) : file, name = billName(x, blob);
+  if (isG()) return gUpload(blob, name);
+  try { return (await api({action: 'upload', name, mime: blob.type || 'application/octet-stream', data: await b64(blob)})).id; }
+  catch (e) { if (/unknown action/i.test(e.message)) throw new Error('Your Apps Script needs the new Code.gs to save bills. See Settings. Reading bills still works.'); throw e; }
+}
+async function attachBill(id, file) {
+  toast('Saving the bill to Google Drive…');
+  try { const fid = await uploadBill(file, S.exp[id]); put('exp', {...S.exp[id], file: fid}); toast('Bill saved with the expense'); return fid; }
+  catch (e) { toast(e.message || 'The bill could not be saved'); return ''; }
+}
+let billPend = null;
+function billInfo(html) { $('#m-billinfo').innerHTML = html; $('#m-billx').hidden = !billPend; }
+$('#m-bill').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+  billPend = f;
+  const save = !cfg || cfg.demo ? ' <span class="faint">(sign in with Google to keep the photo itself)</span>' : '';
+  if (!/^image\//.test(f.type)) { billInfo(`<b>${esc(f.name)}</b> attached. Type the amount; the file is saved with the expense.${save}`); return; }
+  billInfo('<b>Reading the bill…</b>');
+  try {
+    ocrLog = m => { if (billPend === f && m.status && /load|init/.test(m.status) && m.progress < 1) billInfo(`<b>Getting the bill reader ready…</b> ${Math.round((m.progress || 0) * 100)}% <span class="faint">(first time only)</span>`); };
+    const w = await ocrReady(); if (billPend !== f) return;
+    billInfo('<b>Reading the bill…</b>');
+    const r = readBill((await w.recognize(await shrinkImg(f, 2200, 0.92))).data.text, today()); if (billPend !== f) return;
+    const got = [];
+    if (r.amount && !$('#m-amt').value.trim()) { $('#m-amt').value = r.amount; got.push(fmtR(r.amount)); }
+    if (r.date && (!$('#m-date').value || $('#m-date').value === today())) { $('#m-date').value = r.date; got.push(relDay(r.date)); }
+    const shop = r.shop && r.shop === r.shop.toUpperCase() ? r.shop.toLowerCase().replace(/\b[a-z]/g, ch => ch.toUpperCase()) : r.shop;
+    if (shop && !$('#m-note').value.trim()) { $('#m-note').value = shop; got.push(esc(shop)); }
+    const words = (r.shop + ' ' + r.text.split('\n').slice(0, 12).join(' '));
+    const c = catFor(words); if (c && c !== 'other') msel.cat = c;
+    if (/\b(upi|gpay|phonepe|paytm|cash|card|visa|mastercard|rupay)\b/i.test(r.text)) msel.acct = acctFor(r.text);
+    render();
+    billInfo(got.length ? `Read from the bill: <b>${got.join(' · ')}</b>. Check it, then tap Add expense.${save}` : `I couldn't read the total on this one. Type it in; the photo is still saved with the expense.${save}`);
+  } catch (err) { billInfo(esc(err.message || 'Could not read the bill') + ' You can still type the amount.' + save); }
+});
+$('#m-billx').onclick = () => { billPend = null; billInfo(''); };
+
 /* ================= money controls ================= */
 $('#mform').onsubmit = e => {
   e.preventDefault();
   const a = parseFloat(String($('#m-amt').value).replace(/,/g, ''));
   if (!(a > 0)) { $('#m-amt').focus(); return; }
   const x = {id: uid(), date: $('#m-date').value || today(), amount: a, cat: msel.cat, acct: msel.acct, note: $('#m-note').value.trim(), created: Date.now()};
-  put('exp', x); $('#m-amt').value = ''; $('#m-note').value = '';
+  put('exp', x); $('#m-amt').value = ''; $('#m-note').value = ''; $('#m-date').value = '';
+  const bf = billPend; billPend = null; billInfo('');
+  if (bf) { attachBill(x.id, bf); return; }
   toast(`Logged ${fmtR(a)} · ${catOf(x.cat).name}`, () => put('exp', {...S.exp[x.id], del: true}));
 };
 $('#msearch').addEventListener('input', e => { mq = e.target.value.trim(); renderMoney(); });
@@ -2668,7 +2779,7 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '30';
+const APP_V = '33';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;
