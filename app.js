@@ -1739,7 +1739,9 @@ function renderMoney() {
   const ql = mq.toLowerCase(), L = E.filter(e => !ql || (e.note + ' ' + catOf(e.cat).name + ' ' + acctOf(e.acct).name).toLowerCase().includes(ql)).sort((a, b) => b.date.localeCompare(a.date) || (+b.created || 0) - (+a.created || 0));
   $('#mcount').textContent = L.length + ' in ' + mName;
   let lastD = '';
-  $('#mlist').innerHTML = L.length ? L.slice(0, 200).map(e => { const c = {...catOf(e.cat), c: catC(catOf(e.cat))}, hd = e.date !== lastD ? `<li class="xd">${relDay(e.date)}</li>` : ''; lastD = e.date; return hd + `<li class="xi" data-xedit="${esc(e.id)}" style="--c:${esc(c.c)}"><i class="dot"></i><div><b>${esc(e.note || c.name)}</b><small>${esc(c.name)} · ${esc(acctOf(e.acct).name)}${e.rec ? ' · recurring' : ''}${e.file ? ' · bill' : ''}</small></div><span class="n">${fmtR(e.amount)}</span></li>`; }).join('') : '<li class="empty">No expenses here yet.</li>';
+  const DP = dupPairs(E);
+  $('#mdup').innerHTML = DP.slice(0, 3).map(([a, b]) => `<div class="dupn"><p><b>Possible double entry</b> on ${relDay(a.date)}${a.date !== b.date ? ' and ' + relDay(b.date) : ''}: ${spendLine(a)} and ${spendLine(b)}. A bill and its payment slip?</p><div class="row" style="margin:0;gap:8px;flex-wrap:wrap"><button class="btn sm" data-dupm="${esc(a.id + '|' + b.id)}">Merge into one</button><button class="btn ghost sm" data-dupn="${esc(pairKey(a, b))}">Not the same</button></div></div>`).join('');
+  $('#mlist').innerHTML = L.length ? L.slice(0, 200).map(e => { const c = {...catOf(e.cat), c: catC(catOf(e.cat))}, hd = e.date !== lastD ? `<li class="xd">${relDay(e.date)}</li>` : ''; lastD = e.date; return hd + `<li class="xi" data-xedit="${esc(e.id)}" style="--c:${esc(c.c)}"><i class="dot"></i><div><b>${esc(e.note || c.name)}</b><small>${esc(c.name)} · ${esc(acctOf(e.acct).name)}${e.rec ? ' · recurring' : ''}${files(e).length ? ' · bill' + (files(e).length > 1 ? 's' : '') : ''}</small></div><span class="n">${fmtR(e.amount)}</span></li>`; }).join('') : '<li class="empty">No expenses here yet.</li>';
   if (!msel.cat || !F.cats.some(c => c.id === msel.cat)) msel.cat = F.cats[0].id;
   if (!msel.acct || !F.accts.some(a => a.id === msel.acct)) msel.acct = F.defAcct && F.accts.some(a => a.id === F.defAcct) ? F.defAcct : F.accts[0].id;
   $('#m-cats').innerHTML = F.cats.map(c => `<button type="button" class="${c.id === msel.cat ? 'on' : ''}" data-mcat="${esc(c.id)}" style="--c:${esc(catC(c))}">${esc(c.name)}</button>`).join('');
@@ -1757,11 +1759,11 @@ function expEditor(id) {
     <label class="f">Amount (₹)<input type="number" id="x-amt" min="0" step="any" inputmode="decimal" value="${+e.amount}"></label>
     <div class="g2"><label class="f">Category<select id="x-cat">${F.cats.map(c => `<option value="${esc(c.id)}"${c.id === e.cat ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><label class="f">Paid with<select id="x-acct">${F.accts.map(a => `<option value="${esc(a.id)}"${a.id === e.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label></div>
     <div class="g2"><label class="f">Date<input type="date" id="x-date" value="${esc(e.date)}"></label><label class="f">Note<input type="text" id="x-note" value="${esc(e.note)}"></label></div>
-    <div class="billrow">${e.file ? `<a class="btn ghost sm" href="${billUrl(e.file)}" target="_blank" rel="noopener">${CLIP} View bill</a><button type="button" class="btn ghost sm" id="x-unbill">Remove from expense</button>` : `<label class="btn ghost sm">${CLIP} Attach bill<input type="file" id="x-bill" accept="image/*,application/pdf" hidden></label><span class="meta">Photo or PDF</span>`}</div>
+    <div class="billrow">${files(e).map((f, i) => `<a class="btn ghost sm" href="${billUrl(f)}" target="_blank" rel="noopener">${CLIP} View bill${files(e).length > 1 ? ' ' + (i + 1) : ''}</a>`).join('')}${files(e).length ? '<button type="button" class="btn ghost sm" id="x-unbill">Remove bills</button>' : ''}<label class="btn ghost sm">${CLIP} ${files(e).length ? 'Add another' : 'Attach bill'}<input type="file" id="x-bill" accept="image/*,application/pdf" hidden></label>${files(e).length ? '' : '<span class="meta">Photo or PDF</span>'}</div>
     <div class="row end"><button type="button" class="btn ghost danger" id="x-del">${I.trash} Delete</button><span class="sp"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div></form>`);
   $('#xf').onsubmit = ev => { ev.preventDefault(); const a = parseFloat($('#x-amt').value); if (!(a > 0)) return; put('exp', {...e, amount: a, cat: $('#x-cat').value, acct: $('#x-acct').value, date: $('#x-date').value || e.date, note: $('#x-note').value.trim()}); closeModal(); toast('Saved'); };
   const xb = $('#x-bill'); if (xb) xb.onchange = async ev => { const f = ev.target.files && ev.target.files[0]; if (!f) return; closeModal(); if (await attachBill(id, f)) expEditor(id); };
-  const xu = $('#x-unbill'); if (xu) xu.onclick = () => { put('exp', {...S.exp[id], file: ''}); closeModal(); toast('Bill removed from the expense. The file stays in your Google Drive.', () => put('exp', {...S.exp[id], file: e.file})); };
+  const xu = $('#x-unbill'); if (xu) xu.onclick = () => { put('exp', {...S.exp[id], file: ''}); closeModal(); toast('Bills removed from the expense. The files stay in your Google Drive.', () => put('exp', {...S.exp[id], file: e.file})); };
   $('#x-del').onclick = () => { put('exp', {...e, del: true}); closeModal(); toast('Expense deleted', () => put('exp', {...S.exp[id], del: false})); };
 }
 
@@ -2269,7 +2271,7 @@ async function uploadBill(file, x) {
 }
 async function attachBill(id, file) {
   toast('Saving the bill to Google Drive…');
-  try { const fid = await uploadBill(file, S.exp[id]); put('exp', {...S.exp[id], file: fid}); toast('Bill saved with the expense'); return fid; }
+  try { const fid = await uploadBill(file, S.exp[id]); put('exp', {...S.exp[id], file: [...files(S.exp[id]), fid].join(',')}); toast('Bill saved with the expense'); return fid; }
   catch (e) { toast(e.message || 'The bill could not be saved'); return ''; }
 }
 let billPend = null;
@@ -2297,17 +2299,58 @@ $('#m-bill').addEventListener('change', async e => {
 });
 $('#m-billx').onclick = () => { billPend = null; billInfo(''); };
 
+/* ================= same spend twice: a bill and its card or UPI slip for one payment ================= */
+const files = e => String((e && e.file) || '').split(',').filter(Boolean);
+const dayGap = (a, b) => Math.abs(Math.round((parseD(a) - parseD(b)) / 864e5));
+// Same spend: within a day of each other, and the amounts differ by no more than rounding (₹2 or 0.5%).
+const sameSpend = (a, b) => a.id !== b.id && !a.del && !b.del && a.date && b.date && dayGap(a.date, b.date) <= 1 && Math.abs(+a.amount - +b.amount) <= Math.max(2, +a.amount * 0.005);
+function dupOf(x) { return Object.values(S.exp).filter(e => sameSpend(e, x)).sort((a, b) => Math.abs(a.amount - x.amount) - Math.abs(b.amount - x.amount))[0] || null; }
+const pairKey = (a, b) => [a.id, b.id].sort().join('|');
+function dupPairs(list) {
+  const no = new Set(set().notDup || []), out = [], used = new Set();
+  const L = list.filter(e => !e.del && !e.rec).sort((a, b) => (a.date + a.id).localeCompare(b.date + b.id));
+  L.forEach((a, i) => { if (used.has(a.id)) return; for (let j = i + 1; j < L.length; j++) { const b = L[j]; if (dayGap(a.date, b.date) > 1) break; if (!used.has(b.id) && sameSpend(a, b) && !no.has(pairKey(a, b))) { out.push([a, b]); used.add(a.id); used.add(b.id); break; } } });
+  return out;
+}
+const fmtX = n => +n % 1 ? '₹' + (+n).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : fmtR(+n);
+const spendLine = e => `<b>${fmtX(e.amount)}</b> ${esc(e.note || catOf(e.cat).name)} · ${esc(acctOf(e.acct).name)}`;
+// Keeps a (the more exact amount, with decimals), takes b's photos, note and payment method where a has none, and removes b.
+function mergeSpend(a, b) {
+  const keep = String(b.amount).includes('.') && !String(a.amount).includes('.') ? b : a, gone = keep === a ? b : a;
+  const card = fin().accts.find(x => x.id === gone.acct), keepAcct = fin().accts.find(x => x.id === keep.acct);
+  const acct = card && card.type === 'card' && (!keepAcct || keepAcct.type !== 'card') ? gone.acct : keep.acct; // a card slip tells which card paid
+  const merged = {...keep, acct, note: keep.note || gone.note, file: [...new Set([...files(keep), ...files(gone)])].join(',')};
+  put('exp', merged, true); put('exp', {...gone, del: true});
+  toast('Kept one: ' + fmtX(merged.amount) + ' · ' + (merged.note || catOf(merged.cat).name), () => { put('exp', {...S.exp[gone.id], del: false}, true); put('exp', {...S.exp[keep.id], ...keep}); });
+}
+$('#mdup').addEventListener('click', e => {
+  const m = e.target.closest('[data-dupm]'), n = e.target.closest('[data-dupn]');
+  if (m) { const [a, b] = m.dataset.dupm.split('|').map(id => S.exp[id]); if (a && b) mergeSpend(a, b); }
+  if (n) { putSettings({notDup: [...(set().notDup || []), n.dataset.dupn].slice(-300)}); toast('Okay, kept both'); }
+});
+
 /* ================= money controls ================= */
 $('#mform').onsubmit = e => {
   e.preventDefault();
   const a = parseFloat(String($('#m-amt').value).replace(/,/g, ''));
   if (!(a > 0)) { $('#m-amt').focus(); return; }
   const x = {id: uid(), date: $('#m-date').value || today(), amount: a, cat: msel.cat, acct: msel.acct, note: $('#m-note').value.trim(), created: Date.now()};
+  const d = dupOf(x);
+  if (d) {
+    openModal(`<h2>Same spend?</h2><p class="meta">You already have ${spendLine(d)} on ${relDay(d.date)}. This one is ${spendLine(x)} on ${relDay(x.date)}.</p><p class="meta">A bill and its card or UPI slip for one payment should be kept once.</p><div class="row end" style="flex-wrap:wrap"><button class="btn ghost" id="dupsep">No, add it separately</button><button class="btn" id="dupsame">Same spend: keep one</button></div>`);
+    $('#dupsame').onclick = () => { closeModal(); const bf = billPend; billPend = null; billInfo(''); $('#m-amt').value = ''; $('#m-note').value = ''; $('#m-date').value = '';
+      put('exp', x, true); mergeSpend(d, x); const kept = S.exp[d.id] && !S.exp[d.id].del ? d.id : x.id; if (bf) attachBill(kept, bf); };
+    $('#dupsep').onclick = () => { closeModal(); addExp(x); };
+    return;
+  }
+  addExp(x);
+};
+function addExp(x) {
   put('exp', x); $('#m-amt').value = ''; $('#m-note').value = ''; $('#m-date').value = '';
   const bf = billPend; billPend = null; billInfo('');
   if (bf) { attachBill(x.id, bf); return; }
-  toast(`Logged ${fmtR(a)} · ${catOf(x.cat).name}`, () => put('exp', {...S.exp[x.id], del: true}));
-};
+  toast(`Logged ${fmtR(x.amount)} · ${catOf(x.cat).name}`, () => put('exp', {...S.exp[x.id], del: true}));
+}
 $('#msearch').addEventListener('input', e => { mq = e.target.value.trim(); renderMoney(); });
 $('#recform').onsubmit = e => {
   e.preventDefault();
@@ -2868,7 +2911,7 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '36';
+const APP_V = '38';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;

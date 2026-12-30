@@ -156,6 +156,7 @@ select option{background:color-mix(in srgb,var(--vio2) 16%,#0f0e14)}
 .linkb{background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
 #gconn .row{flex-wrap:wrap;gap:8px}
 .billrow{display:flex;align-items:flex-start;gap:10px;margin:2px 0 14px}.billrow>.btn,.billrow>label{flex:0 0 auto}.billrow .ic{flex:0 0 auto;margin-left:auto}#xf .billrow{flex-wrap:wrap;align-items:center}.billrow label.btn{cursor:pointer;display:inline-flex;align-items:center;gap:6px}.billinfo{flex:1 1 0;min-width:0;font-size:13px}.billinfo b{color:var(--ink,#fff)}.faint{opacity:.7}
+.dupn{border:1px solid rgba(255,181,71,.45);background:rgba(255,181,71,.08);border-radius:14px;padding:12px 14px;margin:0 0 12px}.dupn p{margin:0 0 10px;font-size:14px;line-height:1.45}
 </style>
 </head>
 <body>
@@ -636,7 +637,7 @@ select option{background:color-mix(in srgb,var(--vio2) 16%,#0f0e14)}
     <div class="card"><div class="ch"><h2>Payment methods</h2><span class="meta">Cards show the current bill and due date</span></div><div class="acl" id="macct"></div></div>
   </div>
   <div class="rgrid">
-    <div class="card"><div class="ch"><h2>Transactions</h2><span class="meta" id="mcount"></span></div><input type="search" id="msearch" placeholder="Search notes, categories, cards" aria-label="Search transactions"><ul class="xlist" id="mlist"></ul></div>
+    <div class="card"><div class="ch"><h2>Transactions</h2><span class="meta" id="mcount"></span></div><div id="mdup"></div><input type="search" id="msearch" placeholder="Search notes, categories, cards" aria-label="Search transactions"><ul class="xlist" id="mlist"></ul></div>
     <div class="card"><div class="ch"><h2>Recurring expenses</h2><span class="meta">Logged automatically each month</span></div><div id="mrec" style="display:grid;gap:8px"></div>
       <form id="recform" style="margin-top:12px" autocomplete="off"><input type="text" id="r-name" placeholder="e.g. Rent" aria-label="Name"><input type="number" id="r-amt" placeholder="₹ amount" aria-label="Amount" inputmode="decimal"><select id="r-cat" aria-label="Category"></select><select id="r-acct" aria-label="Paid with"></select><input type="number" id="r-day" min="1" max="31" placeholder="Day" aria-label="Day of month"><button class="ic" aria-label="Add recurring"><i data-i="plus"></i></button></form>
     </div>
@@ -897,6 +898,6 @@ details code{color:var(--amb);overflow-wrap:anywhere}
     <p class="meta" style="margin-top:12px"><a href="privacy.html">Privacy</a> · <button type="button" class="linkb" id="w-connect">I use the Apps Script version</button></p>
   </div>
 </div>
-<script src="app.js?v=36"></script>
+<script src="app.js?v=38"></script>
 </body>
 </html>
