@@ -2121,29 +2121,62 @@ $('#s-import').onchange = async e => {
 /* ================= bills: attach a photo or PDF, and read the amount and date from a photo ================= */
 // Reads amount, date and shop name from bill text (Indian bills: day before month).
 function readBill(text, todayStr) {
-  const lines = String(text || '').split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  const num = s => [...s.replace(/[oO](?=\d)|(?<=\d)[oO]/g, '0').matchAll(/(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?!\s*%)(?![\d/:-])/g)].map(x => parseFloat(x[1].replace(/,/g, ''))).filter(n => n > 0 && n < 1e7);
-  const RANK = [[/grand\s*total|total\s*amount|amount\s*payable|net\s*payable|net\s*amount|bill\s*amount|total\s*payable|amount\s*due|balance\s*due/i, 3], [/(^|\W)total(?!\s*(qty|quantity|items?|savings?|discount|tax|gst))/i, 2], [/amount|amt|paid|rs\.?|₹|inr/i, 1]];
+  const lines = String(text || '').split(/\r?\n/).map(l => l.replace(/[¥®€£]\s*(?=\d)/g, '₹').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const NOISE = /\b(gstin?|gst\s*no|tin|fssai|pan|cin|hsn|sac|mob(ile)?|ph(one)?|tel|auth|code|rrn|txn|order|serial|mid|tid|aid|card\s*no|bill\s*no|invoice\s*no|receipt|token|table|kot|pin|lic|plate|vehi|trns|id)\b/i;
+  const num = s => [...s.replace(/(?<=\d)[oOQq]|[oOQq](?=\d)/g, '0').replace(/(\d)\s*[.,]\s*(\d{2})\b(?!\d)/g, '$1.$2').matchAll(/(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?!\s*%)(?![\d/:-])/g)].map(x => parseFloat(x[1].replace(/,/g, ''))).filter(n => n > 0 && n < 1e7);
+  const RANK = [
+    [/grand\s*total|total\s*amount|amount\s*payable|net\s*payable|net\s*amount|bill\s*amount|total\s*payable|amount\s*due|balance\s*due|amount\s*paid|total\s*due|payable/i, 4],
+    [/gross\s*total|(^|\W)total(?!\s*(qty|quantity|items?|savings?|discount|tax|gst))|\bsale\b/i, 3],
+    [/\b(amount|amt|paid|cash|card|upi|net)\b|\brs\b\.?|₹|\binr\b/i, 1]];
   let best = null;
+  const take = (v, w) => { if (!best || w > best.w || (w === best.w && v > best.v)) best = {v, w}; };
   lines.forEach((l, i) => {
-    if (/sub\s*-?\s*total|gst|cgst|sgst|igst|tax\b|discount|saving|rate\b|qty|change|round/i.test(l) && !/grand|net|payable/i.test(l)) return;
-    for (const [re, w] of RANK) if (re.test(l)) { let ns = num(l); if (!ns.length && lines[i + 1]) ns = num(lines[i + 1]); if (ns.length) { const v = ns[ns.length - 1]; if (!best || w > best.w || (w === best.w && v > best.v)) best = {v, w}; } break; }
+    // a lone amount right under "Payment successful" (card/UPI slips); the ₹ often reads as a leading 2
+    if (i > 0 && /successful|amount\s*paid|you\s*paid/i.test(lines[i - 1]) && /^\W*[\d,.]+\W*$/.test(l)) {
+      let s = l.replace(/[^\d,.]/g, ''); if (/^[237]\d{1,3}(,\d{2,3})+(\.\d{1,2})?$/.test(s)) s = s.slice(1);
+      const v = parseFloat(s.replace(/,/g, '')); if (v > 0) take(v, 4);
+    }
+    if (/sub\s*-?\s*total|gst|cgst|sgst|igst|tax\b|discount|saving|rate\b|qty|change|round|net\s*total/i.test(l) && !/grand|net\s*pay|payable|net\s*amount/i.test(l)) return;
+    for (const [re, w] of RANK) if (re.test(l)) {
+      let ns = num(l.replace(NOISE, ' '));
+      if (!ns.length && w >= 3) { // the amount is often printed on the line just above or below the label
+        const c = [1, -1, 2].map(k => lines[i + k]).filter(o => o && !NOISE.test(o) && !/[a-z]{4}/i.test(o)).flatMap(o => [...o.matchAll(/\d[\d,]*(?:\.\d{1,2})?/g)].map(m => ({v: parseFloat(m[0].replace(/,/g, '')), d: /\.\d{2}$/.test(m[0])}))).filter(x => x.v > 0 && x.v < 1e7);
+        const pick = c.find(x => x.d) || c.sort((a, b) => b.v - a.v)[0]; if (pick) ns = [pick.v];
+      }
+      if (ns.length) take(ns[ns.length - 1], w);
+      break;
+    }
   });
   let amount = best ? best.v : 0;
-  if (!amount) { const all = lines.flatMap(num).filter(n => n % 1 !== 0 || n >= 10); if (all.length) amount = Math.max(...all); }
+  // Restaurant bills: grand total = sub total + taxes. Use it to confirm or fill the total.
+  const subL = lines.find(l => /sub\s*-?\s*total/i.test(l)), subN = subL ? num(subL.replace(/qty\s*:?\s*\d+/i, ' ')) : [];
+  if (subN.length) {
+    const sub = subN[subN.length - 1];
+    const tax = lines.filter(l => /\b(c|s|i)?gst\b|vat|service\s*charge/i.test(l) && !/gstin|gst\s*no|gst\s*\d{2}[a-z]/i.test(l)).map(l => num(l.replace(/\d+(\.\d+)?\s*%/g, ' ')).filter(n => n < sub * 0.3).pop()).filter(Boolean);
+    const exp = sub + tax.reduce((a, b) => a + b, 0), near = lines.flatMap(num).filter(n => Math.abs(n - exp) <= 1.5);
+    if (near.length && Math.abs(amount - exp) > 1.5) { amount = near[0]; best = {v: amount, w: 4}; }
+    else if ((!amount || amount < sub) && tax.length) { amount = Math.round(exp); best = {v: amount, w: 2}; }
+  }
+  if (!amount) { const all = lines.filter(l => !NOISE.test(l) && !/date|time|\d{1,2}:\d{2}/i.test(l)).flatMap(num).filter(n => n % 1 !== 0 || n >= 10); if (all.length) amount = Math.max(...all); }
   const MON = {jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12};
   const T = todayStr ? new Date(todayStr + 'T12:00') : new Date(), mk = (y, m, d) => { if (y < 100) y += 2000; const dt = new Date(y, m - 1, d, 12); if (dt.getMonth() !== m - 1 || dt > new Date(T.getTime() + 864e5) || dt < new Date(T.getTime() - 730 * 864e5)) return ''; return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0'); };
   let date = '';
-  const all = lines.join('\n');
-  let m;
-  if (!date && (m = all.match(/\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/))) date = mk(+m[1], +m[2], +m[3]);
-  if (!date && (m = all.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b/))) date = mk(+m[3], +m[2], +m[1]) || mk(+m[3], +m[1], +m[2]);
-  if (!date && (m = all.match(/\b(\d{1,2})(?:st|nd|rd|th)?[\s-]*(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*[\s,-]*(\d{2,4})\b/i))) date = mk(+m[3], MON[m[2].toLowerCase()], +m[1]);
-  if (!date && (m = all.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*[\s.-]*(\d{1,2})(?:st|nd|rd|th)?,?[\s-]*(\d{2,4})\b/i))) date = mk(+m[3], MON[m[1].toLowerCase()], +m[2]);
-  const shop = (lines.find((l, i) => i < 4 && /[a-z]{3}/i.test(l) && !/tax\s*invoice|gstin|invoice|receipt|bill\s*no|date|cash\s*memo|^\W*welcome/i.test(l)) || '').replace(/[^\w &'.-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
-  return {amount: Math.round(amount * 100) / 100, date, shop, text: lines.join('\n')};
+  const all = lines.join('\n').replace(/(\d)\s*[|lI]\s*(?=\d)/g, '$1/');
+  for (const m of all.matchAll(/\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g)) { if ((date = mk(+m[1], +m[2], +m[3]))) break; }
+  if (!date) for (const m of all.matchAll(/\b(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{2,4})\b/g)) { if ((date = mk(+m[3], +m[2], +m[1]))) break; }
+  if (!date) for (const m of all.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)?[\s-]*(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*[\s,.-]*(\d{2,4})\b/gi)) { if ((date = mk(+m[3], MON[m[2].toLowerCase()], +m[1]))) break; }
+  if (!date) for (const m of all.matchAll(/\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*[\s.-]*(\d{1,2})(?:st|nd|rd|th)?,?[\s-]*(\d{2,4})\b/gi)) { if ((date = mk(+m[3], MON[m[1].toLowerCase()], +m[2]))) break; }
+  const paidAt = lines.map(l => l.match(/\bpaid\s*a[tl]\s+(.{3,})/i)).find(Boolean);
+  const shop = (paidAt ? paidAt[1] : (lines.find((l, i) => i < 6 && /[a-z]{3}/i.test(l) && (l.match(/[a-z]/gi) || []).length >= l.length * 0.6 && !/tax\s*invoice|gstin|invoice|receipt|bill\s*no|date|cash\s*memo|duplicate|original|^\W*welcome|payment|successful|paytm|phonepe|gpay/i.test(l)) || ''))
+    .replace(/[^\w &'.-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  return {amount: Math.round(amount * 100) / 100, date, shop, rank: best ? best.w : 0, text: lines.join('\n')};
 }
-
+// Combine two readings of the same bill: keep the surer amount, and any date or shop that one found.
+function mergeBill(a, b) {
+  if (!b) return a;
+  const m = (b.rank || 0) > (a.rank || 0) || (!a.amount && b.amount) ? {...b} : {...a};
+  m.date = a.date || b.date; m.shop = m.shop || a.shop || b.shop; m.text = a.text + '\n' + b.text; return m;
+}
 const loadJs = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('The bill reader could not load. Check your internet and try again.')); document.head.appendChild(s); });
 let ocrP = null, ocrLog = null;
 // The reader runs on this device. Its files come from this site the first time (about 10 MB) and are kept after that.
@@ -2163,9 +2196,67 @@ async function shrinkImg(file, max, q) {
     return await new Promise(r => c.toBlob(b => r(b || file), 'image/jpeg', q));
   } catch (e) { return file; }
 }
+// Draws the photo turned by deg, at most max px on its long side, in greys with stretched contrast.
+// even=true also evens out shadows and uneven light first (helps faint or crumpled bills).
+async function billCanvas(bm, deg, max, even) {
+  const k = Math.min(1, max / Math.max(bm.width, bm.height)), w = Math.round(bm.width * k), h = Math.round(bm.height * k), side = deg % 180 !== 0;
+  const c = document.createElement('canvas'); c.width = side ? h : w; c.height = side ? w : h;
+  const x = c.getContext('2d', {willReadFrequently: true}); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+  x.translate(c.width / 2, c.height / 2); x.rotate(deg * Math.PI / 180); x.drawImage(bm, -w / 2, -h / 2, w, h); x.setTransform(1, 0, 0, 1, 0, 0);
+  const id = x.getImageData(0, 0, c.width, c.height), p = id.data, n = c.width * c.height, g = new Float32Array(n);
+  for (let i = 0; i < n; i++) g[i] = p[i * 4] * 0.299 + p[i * 4 + 1] * 0.587 + p[i * 4 + 2] * 0.114;
+  if (even) { // divide by a blurred copy (the paper's own brightness), so shadows and faint areas even out
+    const sw = Math.max(8, Math.round(c.width / 24)), sh = Math.max(8, Math.round(c.height / 24)), s1 = document.createElement('canvas'); s1.width = sw; s1.height = sh;
+    const sx = s1.getContext('2d', {willReadFrequently: true}); sx.filter = 'blur(2px)'; sx.drawImage(c, 0, 0, sw, sh);
+    const s2 = document.createElement('canvas'); s2.width = c.width; s2.height = c.height; const bx = s2.getContext('2d', {willReadFrequently: true}); bx.imageSmoothingQuality = 'high'; bx.drawImage(s1, 0, 0, c.width, c.height);
+    const bp = bx.getImageData(0, 0, c.width, c.height).data;
+    for (let i = 0; i < n; i++) { const b = bp[i * 4] * 0.299 + bp[i * 4 + 1] * 0.587 + bp[i * 4 + 2] * 0.114; g[i] = Math.min(255, g[i] * 255 / Math.max(1, b)); }
+  }
+  const hist = new Uint32Array(256); for (let i = 0; i < n; i++) hist[g[i] | 0]++;
+  const pct = q => { let t = 0; for (let v = 0; v < 256; v++) { t += hist[v]; if (t >= n * q) return v; } return 255; };
+  const lo = pct(even ? 0.01 : 0.02), hi = Math.max(lo + 1, pct(even ? 0.99 : 0.98));
+  for (let i = 0; i < n; i++) { const v = Math.max(0, Math.min(255, (g[i] - lo) * 255 / (hi - lo))); p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = v; p[i * 4 + 3] = 255; }
+  x.putImageData(id, 0, 0); return c;
+}
+// How well a turned photo reads: the number of clear words found.
+async function billScore(w, bm, deg) {
+  const {data} = await w.recognize(await billCanvas(bm, deg, 1200, false), {}, {blocks: true});
+  return (data.blocks || []).flatMap(b => b.paragraphs.flatMap(p => p.lines.flatMap(l => l.words))).filter(x => x.confidence > 60 && /[a-z0-9]{2,}/i.test(x.text)).length;
+}
+// Reads a bill photo on this device: finds which way up it is, then reads it (twice, cleaned up differently, if the first try is unsure).
+async function scanBill(file, say) {
+  const w = await ocrReady(), bm = await createImageBitmap(file, {imageOrientation: 'from-image'});
+  say('Finding which way up the bill is…');
+  await w.setParameters({tessedit_pageseg_mode: '4'}); // one column of lines: sideways text scores near zero, so the right way up stands out
+  const tries = bm.width > bm.height ? [270, 90] : [0, 180], sc = {};
+  for (const d of tries) { sc[d] = await billScore(w, bm, d); if (d === tries[0] && sc[d] >= 25) break; }
+  if (Math.max(...Object.values(sc)) < 8) for (const d of [0, 90, 180, 270]) if (!(d in sc)) sc[d] = await billScore(w, bm, d);
+  const deg = +Object.keys(sc).sort((a, b) => sc[b] - sc[a])[0];
+  say('Reading the bill…');
+  let r = readBill((await w.recognize(await billCanvas(bm, deg, 2200, false))).data.text, today());
+  if (!(r.rank >= 3 && r.date && r.amount)) { say('Looking closer…'); r = mergeBill(r, readBill((await w.recognize(await billCanvas(bm, deg, 2200, true))).data.text, today())); }
+  if (!r.date || !r.amount) { say('Looking closer…'); r = mergeBill(r, readBill((await w.recognize(await billCanvas(bm, deg, 3200, true))).data.text, today())); }
+  return r;
+}
 const b64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(new Error('Could not read the file')); r.readAsDataURL(blob); });
 const billUrl = id => 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view';
 const billName = (x, f) => `Bill ${x.date || today()} ${(x.note || catOf(x.cat).name || '').replace(/[^\w -]/g, '').slice(0, 40)} ${fmtR(x.amount).replace(/[^\d.]/g, '')}`.replace(/\s+/g, ' ').trim() + (/pdf/.test(f.type) ? '.pdf' : '.jpg');
+// Guesses the category from words on the bill: the category with the most matching words wins.
+const BILLKW = {
+  eat: 'dine din restaurant cafe caterers caterer kitchen dhaba food naan roti paneer pizza fries soup dosa biryani thali kot table waiter cashier persons swiggy zomato',
+  fuel: 'petrol diesel fuel cng nozl nozzle volume litre ltr indianoil hpcl bpcl petroleum parking carpark toll fastag pump',
+  food: 'mart supermarket kirana grocery', health: 'pharmacy chemist medical tablet syrup', travel: 'airline flight boarding pnr'
+};
+function billCat(text) {
+  const F = fin(), t = ' ' + norm(text) + ' ', ids = F.cats.map(c => c.id);
+  let best = '', top = 0;
+  ids.forEach(id => {
+    const kw = ((EXPKW[id] || '') + ' ' + (BILLKW[id] || '')).split(' ').filter(Boolean);
+    const n = kw.reduce((a, k) => a + (t.split(' ' + k + ' ').length - 1) + (k.length > 4 ? (t.split(' ' + k + 's ').length - 1) : 0), 0);
+    if (n > top) { top = n; best = id; }
+  });
+  return best || (catFor(text) !== 'other' ? catFor(text) : '');
+}
 // Saves the bill to Google Drive: your own Apps Script folder, or the planner's folder in your Drive.
 async function uploadBill(file, x) {
   if (!cfg || cfg.demo) throw new Error('Sign in with Google to save bill photos. The expense itself is saved.');
@@ -2191,16 +2282,14 @@ $('#m-bill').addEventListener('change', async e => {
   billInfo('<b>Reading the bill…</b>');
   try {
     ocrLog = m => { if (billPend === f && m.status && /load|init/.test(m.status) && m.progress < 1) billInfo(`<b>Getting the bill reader ready…</b> ${Math.round((m.progress || 0) * 100)}% <span class="faint">(first time only)</span>`); };
-    const w = await ocrReady(); if (billPend !== f) return;
-    billInfo('<b>Reading the bill…</b>');
-    const r = readBill((await w.recognize(await shrinkImg(f, 2200, 0.92))).data.text, today()); if (billPend !== f) return;
+    await ocrReady(); if (billPend !== f) return;
+    const r = await scanBill(f, t => { if (billPend === f) billInfo('<b>' + esc(t) + '</b>'); }); if (billPend !== f) return;
     const got = [];
     if (r.amount && !$('#m-amt').value.trim()) { $('#m-amt').value = r.amount; got.push(fmtR(r.amount)); }
     if (r.date && (!$('#m-date').value || $('#m-date').value === today())) { $('#m-date').value = r.date; got.push(relDay(r.date)); }
     const shop = r.shop && r.shop === r.shop.toUpperCase() ? r.shop.toLowerCase().replace(/\b[a-z]/g, ch => ch.toUpperCase()) : r.shop;
     if (shop && !$('#m-note').value.trim()) { $('#m-note').value = shop; got.push(esc(shop)); }
-    const words = (r.shop + ' ' + r.text.split('\n').slice(0, 12).join(' '));
-    const c = catFor(words); if (c && c !== 'other') msel.cat = c;
+    const c = billCat(r.shop + '\n' + r.text); if (c) msel.cat = c;
     if (/\b(upi|gpay|phonepe|paytm|cash|card|visa|mastercard|rupay)\b/i.test(r.text)) msel.acct = acctFor(r.text);
     render();
     billInfo(got.length ? `Read from the bill: <b>${got.join(' · ')}</b>. Check it, then tap Add expense.${save}` : `I couldn't read the total on this one. Type it in; the photo is still saved with the expense.${save}`);
@@ -2779,7 +2868,7 @@ applyTheme();
 if (LS.get('dp.side', 0)) { $('#app').classList.add('sidec'); const sc = $('.sbc'); if (sc) sc.setAttribute('aria-label', 'Expand the menu'); }
 $('#moresheet').addEventListener('click', e => { if (e.target.id === 'moresheet') e.target.hidden = true; });
 // Keeps every open tab on the newest published version.
-const APP_V = '33';
+const APP_V = '36';
 let updBusy = false;
 async function checkUpdate() {
   if (updBusy || !navigator.onLine) return; updBusy = true;
